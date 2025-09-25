@@ -18,6 +18,11 @@ TORTOISE_ORM = {
             "models": [
                 "app.features.users.models",
                 "app.features.auth.models",
+                "app.features.inference_requests.models",
+                "app.features.models_registry.models",
+                "app.features.preproc_jobs.models",
+                "app.features.monitoring.models",
+                "app.features.datasets.models",
                 "aerich.models",
             ],
             "default_connection": "default",
