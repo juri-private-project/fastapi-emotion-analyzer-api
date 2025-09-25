@@ -17,9 +17,7 @@ dependencies = [
   "uvicorn[standard]>=0.30",
 
   # ─ DB/ORM/마이그레이션 ─
-  "sqlalchemy[asyncio]>=2.0",        # (선택) SQLAlchemy가 필요한 부분 있을 때
   "pymysql>=1.1",                    # MySQL 드라이버
-  "alembic>=1.13",                   # (선택) SQLAlchemy 마이그레이션
   "tortoise-orm==0.25.1",            # Tortoise ORM 고정(타입/호환성 안정)
 
   # ─ 설정/스키마 ─
