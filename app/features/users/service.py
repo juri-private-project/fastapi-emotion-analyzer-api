@@ -4,10 +4,10 @@ import uuid
 
 from passlib.context import CryptContext
 
+from app.core.errors import not_found
 from app.features.users.models import User as UserModel
 from app.features.users.repository import UsersRepository
 from app.features.users.schemas import UserCreate, UserResponse, UserUpdate
-from app.shared.errors import not_found
 
 pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -27,7 +27,6 @@ def _to_user_out(u: UserModel) -> UserResponse:
 
 
 class UsersService:
-    # DI: 필요 시 테스트에서 FakeRepo로 갈아끼울 수 있음
     repo_cls: type[UsersRepository] = UsersRepository
 
     def __init__(self, repo: UsersRepository | None = None) -> None:
@@ -82,10 +81,9 @@ class UsersService:
     async def update_user(self, user_uuid: str, payload: UserUpdate) -> UserResponse:
         db_user = await self.repo.get(user_uuid)
         if not db_user:
-            not_found("user not found")
+            not_found("찾을 수 없는 사용자입니다.")
         assert db_user is not None
 
-        # 레포지토리의 TypedDict 제약에 맞춰 None 제거 후 전달
         fields: UsersRepository.UserUpdateFields = {}
         if payload.phone_number is not None:
             fields["phone_number"] = payload.phone_number
@@ -93,12 +91,6 @@ class UsersService:
             fields["role"] = payload.role
         if payload.is_active is not None:
             fields["is_active"] = payload.is_active
-
-        # 필요 시 username/password 갱신 로직 추가 가능:
-        # if user.username is not None:
-        #     fields["username"] = user.username
-        # if user.password is not None:
-        #     fields["password_hash"] = pwd.hash(user.password)
 
         if fields:
             await self.repo.update_partial(db_user, **fields)

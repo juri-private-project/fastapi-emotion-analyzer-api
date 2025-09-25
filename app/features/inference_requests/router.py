@@ -1,47 +1,44 @@
-# app/features/inference/router.py
 from __future__ import annotations
+
+from datetime import datetime
 
 from fastapi import APIRouter
 
-from app.features.inference_requests.schemas import (
-    FeedbackIn,
-    FeedbackOut,
-    InferenceIn,
-    InferenceOut,
-    RequestOut,
-)
-from app.features.inference_requests.service import InferenceService
-from app.shared.auth import AdminOrSelfByUserId, CurrentUser
+from .repository import get_feedback_by_id
+from .schemas import FeedbackIn, FeedbackOut, InferenceIn, InferenceOut
+from .service import run_inference, submit_feedback
 
 router = APIRouter(prefix="/inference", tags=["inference"])
 
-ReqIdPath = str  # 가독성용 별칭
-
 
 @router.post("", response_model=InferenceOut)
-async def run_inference(payload: InferenceIn, current: CurrentUser) -> InferenceOut:
-    """
-    활성 모델(name)로 동기 추론 수행 + 요청/결과 저장
-    """
-    svc = InferenceService()
-    return await svc.run_inference(user_id=str(current.id), payload=payload)
-
-
-@router.get("/requests/{request_id}", response_model=RequestOut)
-async def get_request(request_id: ReqIdPath, _: AdminOrSelfByUserId) -> RequestOut:
-    """
-    추론 요청 단건 조회(본인 또는 admin)
-    """
-    svc = InferenceService()
-    out = await svc.get_request_detail(req_id=request_id)
-
-    return out
+async def inference(body: InferenceIn):
+    req_id, status, output, latency_ms, error_code = await run_inference(
+        user_id=body.user_id,
+        model_name=body.model_name,
+        model_version=body.model_version,
+        input_meta=body.input_meta,
+    )
+    return InferenceOut(
+        request_id=req_id,
+        status=status,
+        output=output,
+        latency_ms=latency_ms,
+        error_code=error_code,
+    )
 
 
 @router.post("/feedback", response_model=FeedbackOut)
-async def create_feedback(payload: FeedbackIn, current: CurrentUser) -> FeedbackOut:
-    """
-    요청/예측에 대한 피드백 저장
-    """
-    svc = InferenceService()
-    return await svc.create_feedback(user_id=str(current.id), payload=payload)
+async def feedback(body: FeedbackIn):
+    fid = await submit_feedback(
+        request_id=body.request_id,
+        prediction_id=body.prediction_id,
+        user_id=body.user_id,
+        rating=body.rating,
+        label=body.label,
+        comment=body.comment,
+    )
+    fb = await get_feedback_by_id(fid)
+    # fb가 없을 리는 거의 없지만, 방어적으로 현재 시간을 대체값으로 사용
+    created = fb.created_at if fb else datetime.utcnow()
+    return FeedbackOut(id=fid, created_at=created)

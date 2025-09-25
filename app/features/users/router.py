@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.core.auth import AdminOrSelfByUsername, AdminUser, ViewerAdminManagerOrSelfByUsername
 from app.features.auth.service import get_current_user
 from app.features.users.models import User as UserModel
 from app.features.users.schemas import (
@@ -13,7 +14,6 @@ from app.features.users.schemas import (
     UserUpdate,
 )
 from app.features.users.service import UsersService
-from app.shared.auth import AdminOrSelfByUsername, AdminUser, ViewerAdminManagerOrSelfByUsername
 
 router = APIRouter(prefix="/user", tags=["user"])
 

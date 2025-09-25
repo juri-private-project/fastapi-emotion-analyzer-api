@@ -1,37 +1,28 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
-
-# ✅ 단일 소스의 Enum 사용
-from app.features.models_registry.models import ModelStatus
+from pydantic import BaseModel, Field
 
 
-class ModelCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
-    version: str = Field(min_length=1, max_length=50)
-    artifact_url: str = Field(min_length=1, max_length=512)
-    status: ModelStatus = ModelStatus.inactive
+class ModelCreateIn(BaseModel):
+    name: str
+    version: str
+    artifact_url: str
     description: str | None = None
     tags: dict[str, Any] = Field(default_factory=dict)
+    owner_id: str | None = None
 
 
 class ModelOut(BaseModel):
-    model_config = ConfigDict(use_enum_values=True)
-
     id: str
     name: str
     version: str
     artifact_url: str
-    status: ModelStatus
-    owner_id: str | None
-    description: str | None
+    status: str
+    description: str | None = None
     tags: dict[str, Any]
-    created_at: object
-    updated_at: object
-
-
-class ActivateOut(BaseModel):
-    name: str
-    activated_model_id: str
+    owner_id: str | None
+    created_at: datetime
+    updated_at: datetime

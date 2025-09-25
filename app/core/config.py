@@ -1,30 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import os
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-
-# ─────────────────────────────────────────────────────────────
-# helpers
-# ─────────────────────────────────────────────────────────────
-def _getenv_int(name: str, default: int) -> int:
-    v = os.getenv(name)
-    try:
-        return int(v) if v is not None else default
-    except ValueError:
-        return default
-
-
-def _getenv_float(name: str, default: float) -> float:
-    v = os.getenv(name)
-    try:
-        return float(v) if v is not None else default
-    except ValueError:
-        return default
-
 
 # ─────────────────────────────────────────────────────────────
 # (선택) Tortoise ORM 설정: 사용한다면 import 해서 쓰고,
@@ -39,41 +18,12 @@ TORTOISE_ORM = {
             "models": [
                 "app.features.users.models",
                 "app.features.auth.models",
-                "app.features.models_registry.models",
-                "app.features.inference_requests.models",
-                "app.features.datasets.models",
-                "app.features.monitoring.models",
-                "app.features.preproc_jobs.models",
                 "aerich.models",
             ],
             "default_connection": "default",
         },
     },
 }
-
-
-# ─────────────────────────────────────────────────────────────
-# (옵션) 외부 AI 설정을 dataclass로 노출하고 싶을 때 사용
-# ─────────────────────────────────────────────────────────────
-@dataclass(frozen=True)
-class AISettings:
-    google_api_key: str | None
-    model_name: str
-    max_tokens: int
-    temperature: float
-
-    @property
-    def enabled(self) -> bool:
-        return bool(self.google_api_key)
-
-
-def load_ai_settings() -> AISettings:
-    return AISettings(
-        google_api_key=os.getenv("GOOGLE_API_KEY") or None,
-        model_name=os.getenv("AI_MODEL_NAME", "gemini-2.5-flash"),
-        max_tokens=_getenv_int("AI_MAX_TOKENS", 1000),
-        temperature=_getenv_float("AI_TEMPERATURE", 0.7),
-    )
 
 
 # ─────────────────────────────────────────────────────────────
@@ -158,9 +108,6 @@ class Settings(BaseSettings):
     CLOUDINARY_CLOUD_NAME: str = Field(..., alias="CLOUDINARY_CLOUD_NAME")
     CLOUDINARY_API_KEY: str = Field(..., alias="CLOUDINARY_API_KEY")
     CLOUDINARY_API_SECRET: str = Field(..., alias="CLOUDINARY_API_SECRET")
-
-    # ─ AWS ─
-    AWS_REGION: str = Field(..., alias="AWS_REGION")
 
     # ─ AI (Google / Gemini) ─
     GOOGLE_API_KEY: str = Field(..., alias="GOOGLE_API_KEY")
