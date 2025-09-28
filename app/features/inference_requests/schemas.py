@@ -3,33 +3,30 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class InferenceIn(BaseModel):
-    user_id: str
     model_name: str
     model_version: str
-    input_meta: dict[str, Any] = Field(default_factory=dict)
+    prompt: str
+    options: dict[str, Any] | None = None
 
 
 class InferenceOut(BaseModel):
     request_id: str
-    status: str
     output: dict[str, Any]
-    latency_ms: int | None = None
-    error_code: str | None = None
+    score: dict[str, Any]
+    meta: dict[str, Any]
+    latency_ms: int | None
+    created_at: datetime
 
 
-class FeedbackIn(BaseModel):
-    request_id: str | None = None
-    prediction_id: str | None = None
-    user_id: str
-    rating: int | None = None
-    label: str | None = None
-    comment: str | None = None
-
-
-class FeedbackOut(BaseModel):
+class RequestOut(BaseModel):
     id: str
+    user_id: str
+    model_name: str
+    model_version: str
+    status: str
+    latency_ms: int | None
     created_at: datetime

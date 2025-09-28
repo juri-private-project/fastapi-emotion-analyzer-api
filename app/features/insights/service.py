@@ -26,12 +26,8 @@ async def create_insight(
     )
 
 
-async def list_insights(
-    *, user_id: str, since: datetime | None = None, limit: int = 200
-) -> list[InsightRecord]:
+async def list_insights_for_user(user_id: str, limit: int = 200) -> list[InsightRecord]:
     qs = InsightRecord.filter(user_id=user_id)
-    if since:
-        qs = qs.filter(created_at__gte=since)
     return await qs.order_by("-created_at").limit(limit)
 
 

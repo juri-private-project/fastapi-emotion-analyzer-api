@@ -1,33 +1,28 @@
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Annotated, cast
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel
-from tortoise.expressions import Q
+from fastapi import APIRouter, HTTPException, Query
 
-from app.features.empathy.service import (
-    Mode,
-    Style,
-    Tone,
-    generate_reply,
-)  # ✅ Literal 타입 가져오기
+from app.core.auth import CurrentUser
+from app.features.empathy.service import generate_reply
 from app.features.messages.models import MessageRecord
-from app.features.sessions.schemas import SessionCreateIn, SessionOut, TalkIn, TalkOut
+from app.features.sessions.schemas import (
+    ModeLiteral,
+    SessionCreateIn,
+    SessionOut,
+    StyleLiteral,
+    TalkIn,
+    TalkOut,
+    ToneLiteral,
+)
 
-from .models import SessionRecord
+from .models import ConversationSession
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 
-def require_user_id(x_user_id: Annotated[str | None, Header(None)]) -> str:
-    if not x_user_id:
-        raise HTTPException(401, "X-User-Id header required")
-    return x_user_id
-
-
-def to_out(s: SessionRecord) -> SessionOut:
+def to_out(s: ConversationSession) -> SessionOut:
     return SessionOut(
         id=str(s.id),
         user_id=s.user_id,
@@ -39,96 +34,52 @@ def to_out(s: SessionRecord) -> SessionOut:
 
 
 @router.post("", response_model=SessionOut)
-async def create_session(
-    body: SessionCreateIn,
-    user_id: Annotated[str, Depends(require_user_id)],
-):
-    s = await SessionRecord.create(user_id=user_id, title=body.title, mood=body.mood)
+async def create_session(user: CurrentUser, body: SessionCreateIn):
+    s = await ConversationSession.create(user_id=str(user.id), title=body.title, mood=body.mood)
     return to_out(s)
 
 
 @router.get("", response_model=list[SessionOut])
 async def list_sessions(
-    user_id: Annotated[str, Depends(require_user_id)],
-    q: Annotated[str | None, Query(description="제목/무드 검색")] = None,
-    limit: Annotated[int, Query(ge=1, le=1000)] = 50,
+    user: CurrentUser, q: str | None = Query(None), limit: int = Query(50, ge=1, le=1000)
 ):
-    qs = SessionRecord.filter(user_id=user_id).order_by("-started_at").limit(limit)
+    qs = ConversationSession.filter(user_id=str(user.id)).order_by("-started_at").limit(limit)
     if q:
-        qs = qs.filter(Q(title__icontains=q) | Q(mood__icontains=q))
+        qs = qs.filter(title__icontains=q)  # 간단 검색
     rows = await qs
     return [to_out(r) for r in rows]
 
 
-@router.get("/{session_id}", response_model=SessionOut)
-async def get_session(
-    session_id: str,
-    user_id: Annotated[str, Depends(require_user_id)],
-):
-    s = await SessionRecord.get_or_none(id=session_id, user_id=user_id)
-    if not s:
-        raise HTTPException(404, "not_found")
-    return to_out(s)
-
-
-class SessionCloseIn(BaseModel):
-    title: str | None = None
-    mood: str | None = None
-    close: bool = True
-
-
-@router.patch("/{session_id}", response_model=SessionOut)
-async def close_or_update_session(
-    session_id: str,
-    body: SessionCloseIn,
-    user_id: Annotated[str, Depends(require_user_id)],
-):
-    s = await SessionRecord.get_or_none(id=session_id, user_id=user_id)
-    if not s:
-        raise HTTPException(404, "not_found")
-    if body.title is not None:
-        s.title = body.title
-    if body.mood is not None:
-        s.mood = body.mood
-    if body.close and not s.closed_at:
-        s.closed_at = datetime.utcnow()
-    await s.save()
-    return to_out(s)
-
-
-# ── talk API ──────────────────────────────────────────────────────────────────
 @router.post("/{session_id}/talk", response_model=TalkOut)
 async def talk(
     session_id: str,
+    user: CurrentUser,
     body: TalkIn,
-    user_id: Annotated[str, Depends(require_user_id)],
+    mode: Annotated[ModeLiteral, Query("comfort")],
+    tone: Annotated[ToneLiteral, Query("warm")],
+    style: Annotated[StyleLiteral, Query("casual")],
 ):
-    s = await SessionRecord.get_or_none(id=session_id, user_id=user_id)
+    s = await ConversationSession.get_or_none(id=session_id, user_id=str(user.id))
     if not s:
-        raise HTTPException(404, "session_not_found")
+        raise HTTPException(status_code=404, detail="session_not_found")
 
     user_msg = await MessageRecord.create(
         session_id=session_id,
-        user_id=user_id,
+        user_id=str(user.id),
         role="user",
         content=body.text,
-        meta={"mode": body.mode, "tone": body.tone, "style": body.style},
+        meta={"mode": mode, "tone": tone, "style": style},
     )
 
-    # ✅ mypy가 body.mode/tone/style을 str로 추론하므로 Literal로 캐스팅
-    reply = generate_reply(
-        body.text,
-        mode=cast(Mode, body.mode),
-        tone=cast(Tone, body.tone),
-        style=cast(Style, body.style),
-    )
+    # ✅ 동기 함수 + 위치 인자, await 제거, 키워드(user_id/message) 제거
+    reply_text = generate_reply(body.text, mode, tone, style)
 
     ai_msg = await MessageRecord.create(
         session_id=session_id,
-        user_id=user_id,
+        user_id=str(user.id),
         role="assistant",
-        content=reply,
-        meta={"mode": body.mode, "tone": body.tone, "style": body.style},
+        content=reply_text,
+        meta={"mode": mode, "tone": tone, "style": style},
     )
 
     return TalkOut(

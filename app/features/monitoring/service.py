@@ -1,31 +1,50 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
-
-def p95(nums: list[int]) -> int:
-    if not nums:
-        return 0
-    nums = sorted(nums)
-    k = int(round(0.95 * (len(nums) - 1)))
-    return nums[k]
+from . import repository as repo
 
 
-def summarize(requests: list[dict[str, Any]]) -> dict[str, Any]:
-    total = len(requests)
-    ok = sum(1 for r in requests if r.get("status") == "ok")
-    err = sum(1 for r in requests if r.get("status") == "error")
-    rl = sum(1 for r in requests if r.get("status") == "rate_limited")
-    lat = [int(r.get("latency_ms") or 0) for r in requests if r.get("latency_ms") is not None]
-    usage_in = sum(int(r.get("usage_in") or 0) for r in requests)
-    usage_out = sum(int(r.get("usage_out") or 0) for r in requests)
-    return {
-        "total": total,
-        "ok": ok,
-        "error": err,
-        "rate_limited": rl,
-        "avg_latency_ms": (sum(lat) / len(lat)) if lat else 0,
-        "p95_latency_ms": p95(lat) if lat else 0,
-        "tokens_in": usage_in,
-        "tokens_out": usage_out,
-    }
+# ─────────────────────────────────────────────────────────────
+# Timeseries
+# ─────────────────────────────────────────────────────────────
+async def get_timeseries(
+    *,
+    start: datetime | None,
+    end: datetime | None,
+    model: str | None,
+    bucket: str = "hour",
+) -> list[dict[str, Any]]:
+    """
+    시간 버킷(hour/day) 별 집계(건수, OK 건수, 평균 지연)
+    """
+    return await repo.fetch_timeseries(start=start, end=end, model=model, bucket=bucket)
+
+
+# ─────────────────────────────────────────────────────────────
+# Request rows
+# ─────────────────────────────────────────────────────────────
+async def get_requests_rows(
+    *,
+    start: datetime | None,
+    end: datetime | None,
+    model: str | None,
+) -> list[dict[str, Any]]:
+    """
+    최근 요청 목록(최대 5000건)
+    """
+    return await repo.fetch_requests(start=start, end=end, model=model)
+
+
+# ─────────────────────────────────────────────────────────────
+# Recent audit
+# ─────────────────────────────────────────────────────────────
+async def get_recent_audit(limit: int = 200) -> list[dict[str, Any]]:
+    """
+    감사 로그 최근 N건
+    """
+    return await repo.fetch_recent_audit(limit=limit)
+
+
+__all__ = ["get_timeseries", "get_requests_rows", "get_recent_audit"]

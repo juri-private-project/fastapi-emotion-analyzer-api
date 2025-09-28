@@ -1,32 +1,58 @@
 from __future__ import annotations
 
-from typing import Any
-
-from tortoise.expressions import Q
-
-from .models import JournalEntry
+from . import repository as repo
+from .models import Journal
 
 
-async def create_entry(
-    *, user_id: str, title: str | None, body: str, tags: dict[str, Any]
-) -> JournalEntry:
-    return await JournalEntry.create(user_id=user_id, title=title, body=body, tags=tags or {})
+async def create_journal(
+    *,
+    user_id: str,
+    title: str,
+    content: str,
+    mood: str | None,
+    is_private: bool,
+    tags: list[str] | None,
+) -> Journal:
+    return await repo.create(
+        user_id=user_id,
+        title=title,
+        content=content,
+        mood=mood,
+        is_private=is_private,
+        tags=tags,
+    )
 
 
-async def list_entries(*, user_id: str, q: str | None, limit: int = 50) -> list[JournalEntry]:
-    qs = JournalEntry.filter(user_id=user_id).order_by("-created_at").limit(limit)
-    if q:
-        qs = qs.filter(Q(title__icontains=q) | Q(body__icontains=q))
-    return await qs
+async def get_journal(*, user_id: str, journal_id: str) -> Journal | None:
+    return await repo.get_by_id_for_user(journal_id=journal_id, user_id=user_id)
 
 
-async def get_entry(*, user_id: str, entry_id: str) -> JournalEntry | None:
-    return await JournalEntry.get_or_none(id=entry_id, user_id=user_id)
+async def list_journals(
+    *,
+    user_id: str,
+    q: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[Journal], int]:
+    return await repo.list_for_user(user_id=user_id, q=q, page=page, page_size=page_size)
 
 
-async def delete_entry(*, user_id: str, entry_id: str) -> bool:
-    item = await get_entry(user_id=user_id, entry_id=entry_id)
-    if not item:
-        return False
-    await item.delete()
-    return True
+async def update_journal(
+    *,
+    user_id: str,
+    journal_id: str,
+    title: str | None = None,
+    content: str | None = None,
+    mood: str | None = None,
+    is_private: bool | None = None,
+    tags: list[str] | None = None,
+) -> Journal | None:
+    return await repo.update_for_user(
+        journal_id=journal_id,
+        user_id=user_id,
+        title=title,
+        content=content,
+        mood=mood,
+        is_private=is_private,
+        tags=tags,
+    )

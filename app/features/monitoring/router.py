@@ -1,61 +1,59 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
-from .repository import fetch_recent_audit, fetch_requests, fetch_timeseries
+from app.core.auth import require_admin_or_manager
+
+from .schemas import AuditOut, RequestRowOut, TimeseriesOut
+from .service import get_recent_audit, get_requests_rows, get_timeseries
 
 router = APIRouter(prefix="/monitoring", tags=["monitoring"])
 
-
-def _p95(values: list[int]) -> int:
-    if not values:
-        return 0
-    values = sorted(values)
-    k = int(round(0.95 * (len(values) - 1)))
-    return values[k]
-
-
-def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    total = len(rows)
-    ok = sum(1 for r in rows if (r.get("status") or "").upper() == "OK")
-    err = sum(1 for r in rows if (r.get("status") or "").upper() == "ERR")
-    latencies = [int(r["latency_ms"]) for r in rows if r.get("latency_ms") is not None]
-    usage_in = sum(int(r.get("usage_in", 0) or 0) for r in rows)
-    usage_out = sum(int(r.get("usage_out", 0) or 0) for r in rows)
-    return {
-        "total": total,
-        "ok": ok,
-        "error": err,
-        "avg_latency_ms": (sum(latencies) / len(latencies)) if latencies else 0,
-        "p95_latency_ms": _p95(latencies) if latencies else 0,
-        "tokens_in": usage_in,
-        "tokens_out": usage_out,
-    }
+# Ruff B008 회피용 싱글턴
+BUCKET_Q = Query(default="hour", pattern="^(hour|day)$")
+START_Q: datetime | None = None
+END_Q: datetime | None = None
+MODEL_Q: str | None = None
+LIMIT_Q = Query(default=200, ge=1, le=1000)
 
 
-@router.get("/requests/summary")
-async def requests_summary(
-    start: Annotated[datetime | None, Query(description="포함-이상(UTC)")] = None,
-    end: Annotated[datetime | None, Query(description="미만(UTC)")] = None,
-    model: Annotated[str | None, Query(description="model_name")] = None,
+@router.get(
+    "/timeseries",
+    response_model=list[TimeseriesOut],
+    dependencies=[Depends(require_admin_or_manager)],
+)
+async def timeseries(
+    bucket: str = BUCKET_Q,
+    start: datetime | None = START_Q,
+    end: datetime | None = END_Q,
+    model: str | None = MODEL_Q,
 ):
-    rows = await fetch_requests(start, end, model)
-    return _summary(rows)
+    rows = await get_timeseries(start=start, end=end, model=model, bucket=bucket)
+    return rows
 
 
-@router.get("/requests/timeseries")
-async def requests_timeseries(
-    bucket: Annotated[str, Query(pattern="^(hour|day)$")] = "hour",
-    start: Annotated[datetime | None, Query()] = None,
-    end: Annotated[datetime | None, Query()] = None,
-    model: Annotated[str | None, Query()] = None,
+@router.get(
+    "/requests",
+    response_model=list[RequestRowOut],
+    dependencies=[Depends(require_admin_or_manager)],
+)
+async def requests_view(
+    start: datetime | None = START_Q,
+    end: datetime | None = END_Q,
+    model: str | None = MODEL_Q,
 ):
-    return await fetch_timeseries(start, end, model, bucket)
+    # ✅ 키워드 인자로 호출
+    rows = await get_requests_rows(start=start, end=end, model=model)
+    return rows
 
 
-@router.get("/audit/recent")
-async def audit_recent(limit: Annotated[int, Query(ge=1, le=1000)] = 200):
-    return await fetch_recent_audit(limit=limit)
+@router.get(
+    "/audit",
+    response_model=list[AuditOut],
+    dependencies=[Depends(require_admin_or_manager)],
+)
+async def recent_audit(limit: int = LIMIT_Q):
+    rows = await get_recent_audit(limit=limit)  # ✅ 키워드 인자
+    return rows

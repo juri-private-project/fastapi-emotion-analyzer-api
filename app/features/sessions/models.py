@@ -5,7 +5,8 @@ import uuid
 from tortoise import fields, models
 
 
-class SessionRecord(models.Model):
+# 대화 세션(감정 쓰레기통 대화방)
+class ConversationSession(models.Model):
     """
     감정 대화 세션
     - FK 없이 user_id만 저장(소프트 FK)
@@ -20,5 +21,5 @@ class SessionRecord(models.Model):
     closed_at = fields.DatetimeField(null=True)
 
     class Meta:
-        table = "sessions"
+        table = "empathy_sessions"
         indexes = (("user_id", "started_at"),)

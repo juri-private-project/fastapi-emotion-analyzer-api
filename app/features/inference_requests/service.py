@@ -1,63 +1,54 @@
 from __future__ import annotations
 
-import time
+from datetime import datetime
 from typing import Any
 
-from .models import RequestStatus
+from .models import RequestRecord
 from .providers.gemini import GeminiProvider
-from .repository import complete_request_err, complete_request_ok, create_feedback, create_request
+
+# ✅ 레포 함수들을 명시적으로 임포트
+from .repository import (
+    list_by_user as repo_list_by_user,
+)
+from .repository import (
+    save_request_and_prediction as repo_save_request_and_prediction,
+)
 
 
-def _select_provider(model_name: str, model_version: str) -> GeminiProvider | None:
-    """
-    간단 라우팅:
-      - 이름에 'gemini' 포함 → GeminiProvider
-      - 그 외 → 로컬 에코
-    """
-    if "gemini" in model_name.lower():
-        return GeminiProvider(model_name=f"{model_name}:{model_version}")
-    return None  # fallback to echo
+async def list_requests_for_user(*, user_id: str, limit: int = 100) -> list[RequestRecord]:
+    rows = await repo_list_by_user(user_id=user_id, limit=limit)
+    return rows
 
 
 async def run_inference(
-    *, user_id: str, model_name: str, model_version: str, input_meta: dict[str, Any]
-) -> tuple[str, str, dict[str, Any], int | None, str | None]:
-    req = await create_request(
-        user_id=user_id, model_name=model_name, model_version=model_version, input_meta=input_meta
-    )
-    t0 = time.perf_counter()
-    try:
-        provider = _select_provider(model_name, model_version)
-        if provider:
-            out = await provider.run(input_meta=input_meta)
-        else:
-            out = {"reply": {"echo": input_meta}, "provider": "echo"}
-
-        latency_ms = int((time.perf_counter() - t0) * 1000)
-        await complete_request_ok(
-            request_id=str(req.id), latency_ms=latency_ms, output=out, score={}
-        )
-        return str(req.id), RequestStatus.OK.value, out, latency_ms, None
-    except Exception:  # noqa: BLE001
-        await complete_request_err(request_id=str(req.id), error_code="MODEL_ERR")
-        return str(req.id), RequestStatus.ERR.value, {}, None, "MODEL_ERR"
-
-
-async def submit_feedback(
     *,
-    request_id: str | None,
-    prediction_id: str | None,
     user_id: str,
-    rating: int | None,
-    label: str | None,
-    comment: str | None,
-) -> str:
-    fb = await create_feedback(
-        request_id=request_id,
-        prediction_id=prediction_id,
-        user_id=user_id,
-        rating=rating,
-        label=label,
-        comment=comment,
+    model_name: str,
+    model_version: str,
+    prompt: str,
+    options: dict[str, Any] | None,
+) -> dict[str, Any]:
+    provider = GeminiProvider(model_name=model_name)
+    output, score, meta, latency_ms = await provider.generate(
+        prompt=prompt,
+        options=options or {},
     )
-    return str(fb.id)
+
+    request_id, created_at = await repo_save_request_and_prediction(
+        user_id=user_id,
+        model_name=model_name,
+        model_version=model_version,
+        output=output,
+        score=score,
+        meta=meta,
+        latency_ms=latency_ms,
+    )
+
+    return {
+        "request_id": request_id,
+        "output": output,
+        "score": score,
+        "meta": meta,
+        "latency_ms": latency_ms,
+        "created_at": created_at if isinstance(created_at, datetime) else datetime.utcnow(),
+    }

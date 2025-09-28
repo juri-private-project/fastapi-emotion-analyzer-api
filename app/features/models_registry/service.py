@@ -1,30 +1,40 @@
 from __future__ import annotations
 
-from typing import NotRequired, TypedDict, Unpack
-
 from . import repository as repo
 from .models import ModelRecord, ModelStatus
 
 
-class ModelCreateData(TypedDict):
-    name: str
-    version: str
-    artifact_url: str
-    description: NotRequired[str | None]
-    tags: NotRequired[dict[str, object]]
-    owner_id: NotRequired[str | None]
-
-
-async def register_model(**data: Unpack[ModelCreateData]) -> ModelRecord:
-    return await repo.create(**data)
-
-
-async def activate_model(model_id: str) -> tuple[str, str]:
-    return await repo.activate(model_id)
+async def register_model(
+    *,
+    name: str,
+    version: str,
+    artifact_url: str,
+    status: ModelStatus,
+    owner_id: str | None = None,
+    description: str | None = None,
+    tags: dict | None = None,
+) -> ModelRecord:
+    return await repo.create(
+        name=name,
+        version=version,
+        artifact_url=artifact_url,
+        status=status,
+        owner_id=owner_id,
+        description=description,
+        tags=tags or {},
+    )
 
 
 async def list_models(
-    name: str | None = None, status: str | None = None, limit: int = 100
-) -> list[ModelRecord]:
-    st = ModelStatus(status) if status else None
-    return await repo.list_models(name=name, status=st, limit=limit)
+    *,
+    name: str | None = None,
+    status: ModelStatus | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[ModelRecord], int]:
+    # repository가 (items, total) 튜플을 반환하도록 맞춤
+    return await repo.list_models(name=name, status=status, page=page, page_size=page_size)
+
+
+async def activate_model(*, target_id: str) -> tuple[str, str]:
+    return await repo.activate(target_id=target_id)

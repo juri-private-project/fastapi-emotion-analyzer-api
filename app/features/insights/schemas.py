@@ -7,9 +7,8 @@ from pydantic import BaseModel
 class InsightOut(BaseModel):
     id: str
     user_id: str
-    source: str
-    source_id: str
-    sentiment: str | None = None
-    topics: dict[str, float]
-    triggers: dict[str, Any] | None = None
+    title: str
+    summary: str
+    tags: dict[str, Any] = {}
     created_at: datetime
+    updated_at: datetime

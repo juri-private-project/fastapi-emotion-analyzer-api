@@ -1,55 +1,39 @@
+# app/features/safety/router.py
 from __future__ import annotations
 
-from typing import Annotated
+from fastapi import APIRouter, Depends, Query
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from app.core.auth import require_admin_or_manager
 
-from app.features.safety.schemas import SafetyCreateIn, SafetyOut
-
-from .models import SafetyEvent
+from .models import SafetyRule
+from .schemas import SafetyRuleIn, SafetyRuleOut
+from .service import create_rule, list_rules
 
 router = APIRouter(prefix="/safety", tags=["safety"])
 
-
-def require_user_id(x_user_id: Annotated[str | None, Header(None)]) -> str:
-    if not x_user_id:
-        raise HTTPException(401, "X-User-Id header required")
-    return x_user_id
+# Ruff B008 회피용 Query 싱글턴
+Q_Q = Query(default=None)
 
 
-def to_out(e: SafetyEvent) -> SafetyOut:
-    return SafetyOut(
-        id=str(e.id),
-        user_id=e.user_id,
-        severity=e.severity,
-        label=e.label,
-        context=e.context,
-        created_at=e.created_at,
+def to_out(r: SafetyRule) -> SafetyRuleOut:
+    return SafetyRuleOut(
+        id=str(r.id),
+        key=r.key,
+        pattern=r.pattern,
+        action=r.action,
+        created_at=r.created_at,
     )
 
 
-@router.post("/events", response_model=SafetyOut)
-async def create_event(
-    body: SafetyCreateIn,
-    user_id: Annotated[str, Depends(require_user_id)],
-):
-    e = await SafetyEvent.create(
-        user_id=user_id,
-        severity=body.severity,
-        label=body.label,
-        context=body.context or {},
-    )
-    return to_out(e)
+@router.post("", response_model=SafetyRuleOut, dependencies=[Depends(require_admin_or_manager)])
+async def create_safety_rule(body: SafetyRuleIn):
+    r = await create_rule(key=body.key, pattern=body.pattern, action=body.action)
+    return to_out(r)
 
 
-@router.get("/events", response_model=list[SafetyOut])
-async def list_events(
-    user_id: Annotated[str, Depends(require_user_id)],
-    severity: Annotated[str | None, Query(pattern="^(low|medium|high)$")] = None,
-    limit: Annotated[int, Query(ge=1, le=1000)] = 100,
-):
-    qs = SafetyEvent.filter(user_id=user_id)
-    if severity:
-        qs = qs.filter(severity=severity)
-    rows = await qs.order_by("-created_at").limit(limit)
+@router.get(
+    "", response_model=list[SafetyRuleOut], dependencies=[Depends(require_admin_or_manager)]
+)
+async def list_safety_rules(q: str | None = Q_Q):
+    rows = await list_rules(q=q)
     return [to_out(r) for r in rows]

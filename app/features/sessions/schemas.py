@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -17,11 +18,16 @@ class SessionOut(BaseModel):
     closed_at: datetime | None = None
 
 
+ModeLiteral = Literal["comfort", "reflect", "reframe", "plan"]
+ToneLiteral = Literal["warm", "neutral", "direct"]
+StyleLiteral = Literal["formal", "casual"]
+
+
 class TalkIn(BaseModel):
     text: str
-    mode: str = Field(default="comfort", pattern="^(comfort|reflect|reframe|plan)$")
-    tone: str = Field(default="warm", pattern="^(warm|neutral|direct)$")
-    style: str = Field(default="formal", pattern="^(formal|casual)$")
+    mode: ModeLiteral = Field(default="comfort")
+    tone: ToneLiteral = Field(default="warm")
+    style: StyleLiteral = Field(default="formal")
 
 
 class TalkOut(BaseModel):

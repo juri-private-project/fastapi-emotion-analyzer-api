@@ -1,119 +1,120 @@
-# app/features/auth/repository.py
 from __future__ import annotations
 
-from datetime import UTC, datetime
-import uuid
+from datetime import datetime
+from typing import NotRequired, TypedDict, Unpack
 
-from app.features.auth.models import ApiKey, RefreshToken, Session
-from app.features.users.models import User
-from app.features.users.repository import UsersRepository
+from tortoise.expressions import Q
 
+from .models import AccessSession, ApiKey, RefreshToken
 
-def _utcnow() -> datetime:
-    return datetime.now(UTC)
+# ── Session ───────────────────────────────────────────────────────────────────
 
 
-class AuthRepository:
-    def __init__(self, users_repo: UsersRepository | None = None) -> None:
-        self.users = users_repo or UsersRepository()
+class SessionCreateData(TypedDict):
+    user_id: str
+    jti: str
+    expires_at: datetime
+    ip_address: NotRequired[str | None]
+    user_agent: NotRequired[str | None]
+    is_active: NotRequired[bool]
 
-    # ---------- Users 위임 ----------
-    async def get_user_by_uuid(self, user_uuid: str) -> User | None:
-        return await self.users.get(user_uuid)
 
-    async def get_user_by_username(self, username: str) -> User | None:
-        return await self.users.get_by_username(username)
+async def create_session(**data: Unpack[SessionCreateData]) -> AccessSession:
+    return await AccessSession.create(**data)
 
-    async def get_user_by_email(self, email: str) -> User | None:
-        return await self.users.get_by_email(email)
 
-    # ---------- Session / ApiKey ----------
-    @staticmethod
-    async def create_session(
-        *,
-        user_uuid: str,
-        jti: str,
-        expires_at: datetime,
-        ip: str | None,
-        ua: str | None,
-    ) -> str:
-        await Session.create(
-            user_id=user_uuid,
-            jti=jti,
-            ip_address=ip,
-            user_agent=ua,
-            expires_at=expires_at,
-            revoked_at=None,
-            is_active=True,
-        )
-        return jti
+async def revoke_session_by_jti(jti: str) -> bool:
+    updated = await AccessSession.filter(jti=jti, is_active=True).update(is_active=False)
+    return updated > 0
 
-    @staticmethod
-    async def revoke_session_by_jti(jti: str) -> None:
-        await Session.filter(jti=jti, revoked_at=None).update(is_active=False, revoked_at=_utcnow())
 
-    @staticmethod
-    async def get_apikey_owner(key_hash: str) -> User | None:
-        api = await (
-            ApiKey.filter(key_hash=key_hash, is_revoked=False).select_related("user").first()
-        )
-        if not api:
-            return None
-        if api.expires_at and api.expires_at <= _utcnow():
-            return None
-        if not api.user.is_active:
-            return None
-        return api.user
+async def list_active_sessions(user_id: str, limit: int = 50) -> list[AccessSession]:
+    rows = (
+        await AccessSession.filter(user_id=user_id, is_active=True)
+        .order_by("-created_at")
+        .limit(limit)
+    )
+    return list(rows)
 
-    # ---------- RefreshToken ----------
-    @staticmethod
-    async def create_refresh_token_row(
-        *,
-        user_uuid: str,
-        jti: str,
-        token_hash: str,
-        family_id: uuid.UUID,
-        expires_at: datetime,
-        ip: str | None,
-        ua: str | None,
-    ) -> str:
-        await RefreshToken.create(
-            user_id=user_uuid,
-            family_id=family_id,
-            jti=jti,
-            token_hash=token_hash,
-            is_active=True,
-            expires_at=expires_at,
-            revoked_at=None,
-            ip_address=ip,
-            user_agent=ua,
-        )
-        return jti
 
-    @staticmethod
-    async def get_refresh_by_hash(token_hash: str) -> RefreshToken | None:
-        return await RefreshToken.filter(token_hash=token_hash).first()
+# ── Refresh Tokens ────────────────────────────────────────────────────────────
 
-    @staticmethod
-    async def mark_refresh_used(refresh_id: uuid.UUID) -> None:
-        await RefreshToken.filter(id=refresh_id).update(last_used_at=_utcnow())
 
-    @staticmethod
-    async def revoke_refresh_by_id(refresh_id: uuid.UUID) -> None:
-        await RefreshToken.filter(id=refresh_id, revoked_at=None, is_active=True).update(
-            is_active=False, revoked_at=_utcnow()
-        )
+class RefreshCreateData(TypedDict):
+    user_id: str
+    family_id: str
+    jti: str
+    token_hash: str
+    expires_at: datetime
+    ip_address: NotRequired[str | None]
+    user_agent: NotRequired[str | None]
+    is_active: NotRequired[bool]
 
-    @staticmethod
-    async def revoke_family(family_id: uuid.UUID) -> int:
-        return await RefreshToken.filter(
-            family_id=family_id, revoked_at=None, is_active=True
-        ).update(is_active=False, revoked_at=_utcnow())
 
-    @staticmethod
-    async def is_refresh_active_and_valid(rt: RefreshToken) -> bool:
-        if not rt.is_active:
-            return False
-        if rt.expires_at <= _utcnow():
-            return False
-        return True
+async def create_refresh_token(**data: Unpack[RefreshCreateData]) -> RefreshToken:
+    return await RefreshToken.create(**data)
+
+
+async def get_active_refresh_by_hash(token_hash: str) -> RefreshToken | None:
+    now = datetime.utcnow()
+    return await RefreshToken.get_or_none(
+        token_hash=token_hash,
+        is_active=True,
+        expires_at__gt=now,
+    )
+
+
+async def mark_refresh_used(token_id: str) -> None:
+    await RefreshToken.filter(id=token_id).update(last_used_at=datetime.utcnow())
+
+
+async def revoke_refresh(token_id: str) -> bool:
+    updated = await RefreshToken.filter(id=token_id, is_active=True).update(
+        is_active=False, revoked_at=datetime.utcnow()
+    )
+    return updated > 0
+
+
+async def revoke_refresh_family(family_id: str) -> int:
+    updated = await RefreshToken.filter(family_id=family_id, is_active=True).update(
+        is_active=False, revoked_at=datetime.utcnow()
+    )
+    return updated
+
+
+# ── API Keys ──────────────────────────────────────────────────────────────────
+
+
+class ApiKeyCreateData(TypedDict):
+    user_id: str
+    key_hash: str
+    scopes: list[str]
+    expires_at: NotRequired[datetime | None]
+    is_revoked: NotRequired[bool]
+
+
+async def create_api_key(**data: Unpack[ApiKeyCreateData]) -> ApiKey:
+    return await ApiKey.create(**data)
+
+
+async def get_valid_api_key_by_hash(key_hash: str) -> ApiKey | None:
+    now = datetime.utcnow()
+    return await (
+        ApiKey.filter(key_hash=key_hash, is_revoked=False)
+        .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+        .first()
+    )
+
+
+async def record_api_key_usage(api_key_id: str) -> None:
+    await ApiKey.filter(id=api_key_id).update(last_used_at=datetime.utcnow())
+
+
+async def revoke_api_key(api_key_id: str) -> bool:
+    updated = await ApiKey.filter(id=api_key_id, is_revoked=False).update(is_revoked=True)
+    return updated > 0
+
+
+async def list_api_keys(user_id: str, limit: int = 200) -> list[ApiKey]:
+    rows = await ApiKey.filter(user_id=user_id).order_by("-created_at").limit(limit)
+    return list(rows)

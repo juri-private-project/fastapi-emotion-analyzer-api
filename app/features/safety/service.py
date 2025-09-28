@@ -1,22 +1,12 @@
 from __future__ import annotations
 
-from typing import Any
-
-from .models import SafetyEvent
-
-
-async def create_event(
-    *, user_id: str, severity: str, label: str, context: dict[str, Any] | None
-) -> SafetyEvent:
-    return await SafetyEvent.create(
-        user_id=user_id, severity=severity, label=label, context=context or {}
-    )
+from . import repository as repo
+from .models import SafetyRule
 
 
-async def list_events(
-    *, user_id: str, severity: str | None = None, limit: int = 100
-) -> list[SafetyEvent]:
-    qs = SafetyEvent.filter(user_id=user_id)
-    if severity:
-        qs = qs.filter(severity=severity)
-    return await qs.order_by("-created_at").limit(limit)
+async def create_rule(*, key: str, pattern: str, action: str) -> SafetyRule:
+    return await repo.create(key=key, pattern=pattern, action=action)
+
+
+async def list_rules(*, q: str | None = None) -> list[SafetyRule]:
+    return await repo.list_rules(q=q)

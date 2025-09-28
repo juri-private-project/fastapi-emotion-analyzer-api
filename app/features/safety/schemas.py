@@ -1,19 +1,17 @@
 from datetime import datetime
-from typing import Any
 
-from pydantic import BaseModel, Field
-
-
-class SafetyCreateIn(BaseModel):
-    severity: str = Field(..., pattern="^(low|medium|high)$")
-    label: str
-    context: dict[str, Any] | None = None
+from pydantic import BaseModel
 
 
-class SafetyOut(BaseModel):
+class SafetyRuleIn(BaseModel):
+    key: str  # 예: "self_harm", "violence"
+    pattern: str  # 정규식/키워드 등
+    action: str  # 예: "block" | "warn" | "review"
+
+
+class SafetyRuleOut(BaseModel):
     id: str
-    user_id: str
-    severity: str
-    label: str
-    context: dict[str, Any] | None = None
+    key: str
+    pattern: str
+    action: str
     created_at: datetime

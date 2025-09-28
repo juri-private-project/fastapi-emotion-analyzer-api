@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class ModelCreateIn(BaseModel):
@@ -11,8 +11,12 @@ class ModelCreateIn(BaseModel):
     version: str
     artifact_url: str
     description: str | None = None
-    tags: dict[str, Any] = Field(default_factory=dict)
+    tags: dict = {}
     owner_id: str | None = None
+
+
+class ModelActivateIn(BaseModel):
+    target_id: str
 
 
 class ModelOut(BaseModel):

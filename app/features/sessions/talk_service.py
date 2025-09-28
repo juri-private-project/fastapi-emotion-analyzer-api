@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.features.empathy.service import Mode, Style, Tone, generate_reply
 from app.features.messages.service import create_message
 from app.features.sessions.service import get_session
+from app.features.users.models import UserRole
 
 
 async def process_talk(
@@ -27,7 +28,7 @@ async def process_talk(
     user_msg = await create_message(
         user_id=user_id,
         session_id=session_id,
-        role="user",
+        role=UserRole.user,
         content=text,
         meta={"mode": mode, "tone": tone, "style": style},
     )

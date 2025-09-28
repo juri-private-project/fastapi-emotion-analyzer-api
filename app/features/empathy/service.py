@@ -63,7 +63,6 @@ def _clip(text: str, max_len: int = 40) -> str:
 
 def generate_reply(
     user_text: str,
-    *,
     mode: Mode = "comfort",
     tone: Tone = "warm",
     style: Style = "formal",

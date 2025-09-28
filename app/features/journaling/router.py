@@ -1,74 +1,104 @@
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from tortoise.expressions import Q
+from fastapi import APIRouter, Path, Query
 
-from app.features.journaling.schemas import JournalCreateIn, JournalOut
+from app.core.auth import CurrentUser
 
-from .models import JournalEntry
+from .models import Journal
+from .schemas import JournalCreateIn, JournalOut, JournalUpdateIn
+from .service import (
+    create_journal,
+    get_journal,
+    list_journals,
+    update_journal,
+)
 
-router = APIRouter(prefix="/journal", tags=["journal"])
+router = APIRouter(prefix="/journals", tags=["journaling"])
+
+# Ruff B008 회피용(Query 싱글턴)
+Q_Q = Query(default=None)
+PAGE_Q = Query(default=1, ge=1)
+PAGE_SIZE_Q = Query(default=20, ge=1, le=100)
 
 
-def require_user_id(x_user_id: Annotated[str | None, Header(None)]) -> str:
-    if not x_user_id:
-        raise HTTPException(401, "X-User-Id header required")
-    return x_user_id
-
-
-def to_out(j: JournalEntry) -> JournalOut:
+def to_out(j: Journal) -> JournalOut:
+    # Tortoise 모델의 FK 암시 컬럼(user_id)을 mypy가 모름 → getattr로 안전 접근
+    uid_any: Any = getattr(j, "user_id", None)
+    uid: str = str(uid_any) if uid_any is not None else ""
     return JournalOut(
         id=str(j.id),
-        user_id=j.user_id,
+        user_id=uid,
         title=j.title,
-        body=j.body,
-        tags=j.tags,
+        content=j.content,
+        mood=j.mood,
+        is_private=j.is_private,
+        tags=j.tags or [],
         created_at=j.created_at,
+        updated_at=j.updated_at,
     )
 
 
 @router.post("", response_model=JournalOut)
-async def create_journal(
-    body: JournalCreateIn,
-    user_id: Annotated[str, Depends(require_user_id)],
+async def create_api(user: CurrentUser, body: JournalCreateIn):
+    j = await create_journal(
+        user_id=str(user.id),
+        title=body.title,
+        content=body.content,
+        mood=body.mood,
+        is_private=body.is_private,
+        tags=body.tags,
+    )
+    return to_out(j)
+
+
+@router.get("/{journal_id}", response_model=JournalOut)
+async def get_api(
+    user: CurrentUser,
+    journal_id: str = Path(..., description="Journal ID"),
 ):
-    j = await JournalEntry.create(user_id=user_id, title=body.title, body=body.body, tags=body.tags)
+    j = await get_journal(user_id=str(user.id), journal_id=journal_id)
+    if not j:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail="journal_not_found")
     return to_out(j)
 
 
 @router.get("", response_model=list[JournalOut])
-async def list_journals(
-    user_id: Annotated[str, Depends(require_user_id)],
-    q: Annotated[str | None, Query(description="제목/본문 부분일치")] = None,
-    limit: Annotated[int, Query(ge=1, le=1000)] = 50,
+async def list_api(
+    user: CurrentUser,
+    q: str | None = Q_Q,
+    page: int = PAGE_Q,
+    page_size: int = PAGE_SIZE_Q,
 ):
-    qs = JournalEntry.filter(user_id=user_id).order_by("-created_at").limit(limit)
-    if q:
-        qs = qs.filter(Q(title__icontains=q) | Q(body__icontains=q))
-    rows = await qs
-    return [to_out(r) for r in rows]
+    items, _total = await list_journals(
+        user_id=str(user.id),
+        q=q,
+        page=page,
+        page_size=page_size,
+    )
+    return [to_out(j) for j in items]
 
 
-@router.get("/{entry_id}", response_model=JournalOut)
-async def get_journal(
-    entry_id: str,
-    user_id: Annotated[str, Depends(require_user_id)],
+@router.patch("/{journal_id}", response_model=JournalOut)
+async def update_api(
+    body: JournalUpdateIn,
+    user: CurrentUser,
+    journal_id: str = Path(..., description="Journal ID"),
 ):
-    j = await JournalEntry.get_or_none(id=entry_id, user_id=user_id)
+    j = await update_journal(
+        user_id=str(user.id),
+        journal_id=journal_id,
+        title=body.title,
+        content=body.content,
+        mood=body.mood,
+        is_private=body.is_private,
+        tags=body.tags,
+    )
     if not j:
-        raise HTTPException(404, "not_found")
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail="journal_not_found")
     return to_out(j)
-
-
-@router.delete("/{entry_id}")
-async def delete_journal(
-    entry_id: str,
-    user_id: Annotated[str, Depends(require_user_id)],
-):
-    j = await JournalEntry.get_or_none(id=entry_id, user_id=user_id)
-    if not j:
-        raise HTTPException(404, "not_found")
-    await j.delete()
-    return {"ok": True}

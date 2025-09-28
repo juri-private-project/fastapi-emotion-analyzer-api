@@ -11,9 +11,16 @@ from fastapi.openapi.utils import get_openapi
 
 from app.core.config import TORTOISE_ORM, settings
 from app.features.auth.router import router as auth_router
+from app.features.datasets.router import router as dataset_router
 from app.features.inference_requests.router import router as inference_router
+from app.features.insights.router import router as insight_router
+from app.features.journaling.router import router as journaling_router
+from app.features.messages.router import router as message_router
+from app.features.models_registry.router import router as registry_router
 from app.features.monitoring.router import router as monitoring_router
 from app.features.preproc_jobs.router import router as preproc_router
+from app.features.safety.router import router as safety_router
+from app.features.sessions.router import router as session_router
 from app.features.users.router import router as user_router
 
 from .middleware import setup_middlewares
@@ -132,9 +139,16 @@ def create_app() -> FastAPI:
     # 라우터 등록
     app.include_router(auth_router)
     app.include_router(user_router)
+    app.include_router(dataset_router)
     app.include_router(inference_router)
+    app.include_router(insight_router)
+    app.include_router(journaling_router)
+    app.include_router(message_router)
     app.include_router(monitoring_router)
     app.include_router(preproc_router)
+    app.include_router(safety_router)
+    app.include_router(session_router)
+    app.include_router(registry_router)
 
     # OpenAPI 보안 스키마 주입 (메서드 재할당은 허용)
     app.openapi = lambda: build_openapi(app)  # type: ignore[method-assign]

@@ -1,66 +1,49 @@
+# app/features/inference_requests/repository.py
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
-from .models import FeedbackRecord, PredictionRecord, RequestRecord, RequestStatus
+from .models import PredictionRecord, RequestRecord
 
 
-async def get_feedback_by_id(feedback_id: str) -> FeedbackRecord | None:
-    return await FeedbackRecord.get_or_none(id=feedback_id)
+async def list_by_user(*, user_id: str, limit: int = 100) -> list[RequestRecord]:
+    """
+    특정 유저의 최근 요청 N건을 최신순으로 반환.
+    """
+    rows = await RequestRecord.filter(user_id=user_id).order_by("-created_at").limit(limit)
+    return list(rows)
 
 
-async def create_request(
-    *, user_id: str, model_name: str, model_version: str, input_meta: dict[str, Any]
-) -> RequestRecord:
-    return await RequestRecord.create(
-        user_id=user_id, model_name=model_name, model_version=model_version, input_meta=input_meta
-    )
-
-
-async def complete_request_ok(
+async def save_request_and_prediction(
     *,
-    request_id: str,
-    latency_ms: int | None,
-    output: dict[str, Any],
-    score: dict[str, Any] | None = None,
-) -> tuple[RequestRecord, PredictionRecord]:
-    req: RequestRecord = await RequestRecord.get(id=request_id)
-    req.status = RequestStatus.OK
-    if latency_ms is not None:  # ✅ None일 땐 대입하지 않음
-        req.latency_ms = latency_ms
-    await req.save()
-
-    pred: PredictionRecord = await PredictionRecord.create(
-        request=req,
-        output=output,
-        score=score or {},
-        meta={},
-    )
-    return req, pred
-
-
-async def complete_request_err(*, request_id: str, error_code: str) -> RequestRecord:
-    req = await RequestRecord.get(id=request_id)
-    req.status = RequestStatus.ERR
-    req.error_code = error_code
-    await req.save()
-    return req
-
-
-async def create_feedback(
-    *,
-    request_id: str | None,
-    prediction_id: str | None,
     user_id: str,
-    rating: int | None,
-    label: str | None,
-    comment: str | None,
-) -> FeedbackRecord:
-    return await FeedbackRecord.create(
-        request_id=request_id,
-        prediction_id=prediction_id,
+    model_name: str,
+    model_version: str,
+    output: dict[str, Any],
+    score: dict[str, Any],
+    meta: dict[str, Any],
+    latency_ms: int | None,
+) -> tuple[str, datetime]:
+    """
+    요청 레코드와 예측 레코드를 함께 저장하고
+    (request_id, created_at)을 반환.
+    """
+    req = await RequestRecord.create(
         user_id=user_id,
-        rating=rating,
-        label=label,
-        comment=comment,
+        model_name=model_name,
+        model_version=model_version,
+        status="OK",  # Enum 대신 리터럴로 지정하면 mypy 안정적
+        latency_ms=latency_ms,
+        input_meta={"prompt_len": len(meta.get("prompt", ""))} if "prompt" in meta else {},
     )
+    await PredictionRecord.create(
+        request_id=req.id,
+        output=output,
+        score=score,
+        meta=meta,
+    )
+    return str(req.id), req.created_at
+
+
+__all__ = ["list_by_user", "save_request_and_prediction"]

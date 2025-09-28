@@ -15,7 +15,7 @@ S3_BUCKET = os.getenv("S3_BUCKET", "flueman-dev")
 STORAGE_PROVIDER = os.getenv("STORAGE_PROVIDER", "minio")  # minio|s3
 
 
-def s3_client():
+def get_s3_client():
     # MinIO 호환 설정
     return boto3.client(
         "s3",
@@ -30,7 +30,7 @@ def s3_client():
 def create_presign_put_url(
     *, key: str, content_type: str, expires_seconds: int = 3600
 ) -> dict[str, Any]:
-    client = s3_client()
+    client = get_s3_client()
     url = client.generate_presigned_url(
         ClientMethod="put_object",
         Params={"Bucket": S3_BUCKET, "Key": key, "ContentType": content_type},

@@ -5,6 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from app.features.preproc_jobs.models import JobStatus
+
 
 class JobCreateIn(BaseModel):
     dataset_id: str
@@ -14,7 +16,8 @@ class JobCreateIn(BaseModel):
 class JobOut(BaseModel):
     id: str
     dataset_id: str
-    status: str
+    status: JobStatus | str
+    params: dict[str, Any] | None = None
     output: dict[str, Any] | None = None
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime

@@ -1,25 +1,21 @@
 from __future__ import annotations
 
-from typing import Any
 import uuid
 
 from tortoise import fields, models
 
 
-class SafetyEvent(models.Model):
+class SafetyRule(models.Model):
     """
-    레드플래그/안전 이벤트 (옵트인 가정)
+    안전 규칙: 간단 키/패턴/액션
     """
 
     id = fields.UUIDField(pk=True, default=uuid.uuid4)
-    user_id = fields.CharField(max_length=36, index=True)
-
-    severity = fields.CharField(max_length=10)  # low | medium | high
-    label = fields.CharField(max_length=50)  # e.g., "self_harm_ideation"
-    context: dict[str, Any] | None = fields.JSONField(null=True)
-
+    key = fields.CharField(max_length=64, null=False)  # 예: "self_harm", "violence"
+    pattern = fields.TextField(null=False)  # 정규식/키워드
+    action = fields.CharField(max_length=32, null=False)  # "block" | "warn" | "review" 등
     created_at = fields.DatetimeField(auto_now_add=True)
 
     class Meta:
-        table = "safety_events"
-        indexes = (("user_id", "created_at"), ("severity", "created_at"))
+        table = "safety_rules"
+        indexes = (("key", "created_at"),)
