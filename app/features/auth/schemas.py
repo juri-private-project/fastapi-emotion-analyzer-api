@@ -11,10 +11,11 @@ class LoginIn(BaseModel):
 
 
 class TokenOut(BaseModel):
-    access_jti: str
+    # access_jti: str
     access_expires_at: datetime
-    refresh_token: str  # 원문(1회만 반환)
-    refresh_expires_at: datetime
+    access_token: str  # 원문(1회만 반환)
+    # refresh_token: str  # 원문(1회만 반환)
+    # refresh_expires_at: datetime
 
 
 class RefreshIn(BaseModel):

@@ -21,6 +21,8 @@ class UserCreateIn(BaseModel):
 
 # 1) 생성 페이로드
 class UserCreateData(TypedDict):
+    id: str
+    id_bin_hex: str
     username: str
     email: str
     phone_number: str

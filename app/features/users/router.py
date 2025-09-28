@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.core.auth import AdminOrSelfByUserId, AdminUser, require_admin_or_manager
+from app.core.auth import AdminOrSelfByUserId, require_admin_or_manager
 
 from . import repository as repo
 from .models import User
@@ -27,7 +27,7 @@ def to_out(u: User) -> UserOut:
 
 
 @router.post("", response_model=UserOut)
-async def create_user(_: AdminUser, body: UserCreateIn):
+async def create_user(body: UserCreateIn):
     try:
         u = await register_user(
             username=body.username,
@@ -53,7 +53,7 @@ async def get_list_users(
     rows, total = await repo.list_users(
         q=q, is_active=is_active, roles=roles, page=page, page_size=page_size
     )
-    return [to_out(r) for r in rows], total
+    return [to_out(r) for r in rows]
 
 
 # id_bin_hex 기준

@@ -29,11 +29,13 @@ async def revoke_session_by_jti(jti: str) -> bool:
 
 
 async def list_active_sessions(user_id: str, limit: int = 50) -> list[AccessSession]:
+    print(f"auth/repository, user_id: {user_id}, limit: {limit}")
     rows = (
         await AccessSession.filter(user_id=user_id, is_active=True)
         .order_by("-created_at")
         .limit(limit)
     )
+    print(f"auth/repository end , user_id: {user_id}, limit: {limit}")
     return list(rows)
 
 
@@ -118,3 +120,16 @@ async def revoke_api_key(api_key_id: str) -> bool:
 async def list_api_keys(user_id: str, limit: int = 200) -> list[ApiKey]:
     rows = await ApiKey.filter(user_id=user_id).order_by("-created_at").limit(limit)
     return list(rows)
+
+
+async def get_session_by_jti(jti: str) -> AccessSession | None:
+    """
+    jti(Access 토큰의 JTI)로 세션 한 건 조회.
+    - 존재하지 않으면 None
+    - is_active 여부는 호출부에서 판단(get_current_user 등)
+    """
+    return await AccessSession.get_or_none(jti=jti)
+
+
+async def touch_api_key_last_used_by_hash(key_hash: str, when: datetime) -> None:
+    await ApiKey.filter(key_hash=key_hash).update(last_used_at=when)

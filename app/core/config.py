@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     JWT_SECRET: str = Field(..., alias="JWT_SECRET")
     JWT_ALGORITHM: str = Field(..., alias="JWT_ALGORITHM")
     JWT_ACCESS_EXPIRES_MIN: int = Field(..., alias="JWT_ACCESS_EXPIRES_MIN")
+    JWT_REFRESH_EXPIRES_DAYS: int = Field(..., alias="JWT_REFRESH_EXPIRES_DAYS")
     JWT_REFRESH_HASH_PEPPER: str = Field(..., alias="JWT_REFRESH_HASH_PEPPER")
 
     # ─ DB (MySQL) ─

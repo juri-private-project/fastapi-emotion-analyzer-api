@@ -20,9 +20,14 @@ async def create_user(**data: Unpack[UserCreateData]) -> User:
 
 
 # ── 단건 조회 ───────────────────────────────────────────────────────
-# id_bin_hex 기준
+# 1) PK(UUID 문자열)로 조회
 async def get_user_by_id(user_id: str) -> User | None:
-    return await User.get_or_none(id_bin_hex=user_id)
+    return await User.get_or_none(id=user_id)
+
+
+# 2) id_bin_hex(하이픈 없는 32자)로 조회  ← ✅ 새 이름
+async def get_user_by_hex(user_hex: str) -> User | None:
+    return await User.get_or_none(id_bin_hex=user_hex)
 
 
 async def get_user_by_username(username: str) -> User | None:

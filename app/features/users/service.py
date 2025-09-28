@@ -4,6 +4,7 @@ import base64
 import hashlib
 import secrets
 from typing import Final
+import uuid
 
 from app.features.users.schemas import UserCreateData, UserUpdateData
 
@@ -88,9 +89,11 @@ async def register_user(
         raise ValueError("이미 존재하는 email입니다.")
 
     role_enum: UserRole = UserRole(role)
+    u = uuid.uuid4()
 
     payload: UserCreateData = {
-        # id / id_bin_hex는 전달하지 않음(모델 default가 생성)
+        "id": str(u),
+        "id_bin_hex": u.hex,  # 하이픈 없는 32자
         "username": username,
         "email": email,
         "phone_number": phone_number,

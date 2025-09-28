@@ -53,11 +53,11 @@ async def list_sessions(
 @router.post("/{session_id}/talk", response_model=TalkOut)
 async def talk(
     session_id: str,
-    user: CurrentUser,
-    body: TalkIn,
-    mode: Annotated[ModeLiteral, Query("comfort")],
-    tone: Annotated[ToneLiteral, Query("warm")],
-    style: Annotated[StyleLiteral, Query("casual")],
+    user: CurrentUser,  # ✅ Depends() 기본값 금지
+    body: TalkIn,  # ✅ Ellipsis(...) 제거
+    mode: Annotated[ModeLiteral, Query()] = "comfort",  # ✅ 기본값은 '='로
+    tone: Annotated[ToneLiteral, Query()] = "warm",  # ✅
+    style: Annotated[StyleLiteral, Query()] = "casual",  # ✅
 ):
     s = await ConversationSession.get_or_none(id=session_id, user_id=str(user.id))
     if not s:
