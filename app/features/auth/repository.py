@@ -1,24 +1,16 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import NotRequired, TypedDict, Unpack
+from typing import Unpack
 
 from tortoise.expressions import Q
 
+from app.features.auth.schemas import ApiKeyCreateData, RefreshCreateData, SessionCreateData
+
 from .models import AccessSession, ApiKey, RefreshToken
 
+
 # ── Session ───────────────────────────────────────────────────────────────────
-
-
-class SessionCreateData(TypedDict):
-    user_id: str
-    jti: str
-    expires_at: datetime
-    ip_address: NotRequired[str | None]
-    user_agent: NotRequired[str | None]
-    is_active: NotRequired[bool]
-
-
 async def create_session(**data: Unpack[SessionCreateData]) -> AccessSession:
     return await AccessSession.create(**data)
 
@@ -29,30 +21,15 @@ async def revoke_session_by_jti(jti: str) -> bool:
 
 
 async def list_active_sessions(user_id: str, limit: int = 50) -> list[AccessSession]:
-    print(f"auth/repository, user_id: {user_id}, limit: {limit}")
     rows = (
         await AccessSession.filter(user_id=user_id, is_active=True)
         .order_by("-created_at")
         .limit(limit)
     )
-    print(f"auth/repository end , user_id: {user_id}, limit: {limit}")
     return list(rows)
 
 
 # ── Refresh Tokens ────────────────────────────────────────────────────────────
-
-
-class RefreshCreateData(TypedDict):
-    user_id: str
-    family_id: str
-    jti: str
-    token_hash: str
-    expires_at: datetime
-    ip_address: NotRequired[str | None]
-    user_agent: NotRequired[str | None]
-    is_active: NotRequired[bool]
-
-
 async def create_refresh_token(**data: Unpack[RefreshCreateData]) -> RefreshToken:
     return await RefreshToken.create(**data)
 
@@ -85,16 +62,6 @@ async def revoke_refresh_family(family_id: str) -> int:
 
 
 # ── API Keys ──────────────────────────────────────────────────────────────────
-
-
-class ApiKeyCreateData(TypedDict):
-    user_id: str
-    key_hash: str
-    scopes: list[str]
-    expires_at: NotRequired[datetime | None]
-    is_revoked: NotRequired[bool]
-
-
 async def create_api_key(**data: Unpack[ApiKeyCreateData]) -> ApiKey:
     return await ApiKey.create(**data)
 

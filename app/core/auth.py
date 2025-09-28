@@ -2,16 +2,14 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable
-from typing import Annotated, Final
+from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends
 
+from app.core.errors import forbidden
 from app.features.auth.service import get_current_apikey_scopes, get_current_user
 from app.features.users.models import User as UserModel
-from app.features.users.models import UserRole  # ✅ Enum
-
-ERR_FORBIDDEN: Final[str] = "권한이 없습니다."
-ERR_SCOPE: Final[str] = "요청에 필요한 스코프가 없습니다."
+from app.features.users.models import UserRole
 
 
 # ── 역할 가드: 오직 Enum만 ─────────────────────────────────────────
@@ -21,7 +19,7 @@ def role_guard(*roles: UserRole) -> Callable[[UserModel], Awaitable[UserModel]]:
     async def _dep(user: Annotated[UserModel, Depends(get_current_user)]) -> UserModel:
         # user.role 은 UserRole 로 보장됨
         if user.role not in allowed:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERR_FORBIDDEN)
+            forbidden()
         return user
 
     return _dep
@@ -45,7 +43,7 @@ async def require_admin_or_self_by_username(
 ) -> UserModel:
     if current.role is UserRole.admin or current.username == username:
         return current
-    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERR_FORBIDDEN)
+    forbidden()
 
 
 AdminOrSelfByUsername = Annotated[UserModel, Depends(require_admin_or_self_by_username)]
@@ -58,7 +56,7 @@ async def require_admin_or_self_by_user_id(
 ) -> UserModel:
     if current.role is UserRole.admin or str(current.id) == user_id:
         return current
-    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERR_FORBIDDEN)
+    forbidden()
 
 
 AdminOrSelfByUserId = Annotated[UserModel, Depends(require_admin_or_self_by_user_id)]
@@ -71,7 +69,7 @@ async def require_viewer_admin_manager_or_self_by_username(
 ) -> UserModel:
     if current.role in (UserRole.admin, UserRole.manager) or current.username == username:
         return current
-    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERR_FORBIDDEN)
+    forbidden()
 
 
 ViewerAdminManagerOrSelfByUsername = Annotated[
@@ -85,7 +83,7 @@ def scope_guard(*required: str):
 
     async def _dep(scopes: Annotated[list[str], Depends(get_current_apikey_scopes)]) -> list[str]:
         if not required_set.issubset(set(scopes)):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERR_SCOPE)
+            forbidden()
         return scopes
 
     return _dep
@@ -107,6 +105,6 @@ def role_or_scope_guard(
             return user
         if req_scopes and req_scopes.issubset(set(scopes)):
             return user
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERR_FORBIDDEN)
+        forbidden()
 
     return _dep

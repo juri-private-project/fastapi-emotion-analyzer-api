@@ -4,6 +4,8 @@ import uuid
 
 from tortoise import fields, models
 
+from app.features.sessions.schemas import Mood
+
 
 # 대화 세션(감정 쓰레기통 대화방)
 class ConversationSession(models.Model):
@@ -16,7 +18,7 @@ class ConversationSession(models.Model):
     user_id = fields.CharField(max_length=36, index=True)
 
     title = fields.CharField(max_length=120, null=True)
-    mood = fields.CharField(max_length=20, null=True)  # e.g., "sad", "angry", "tired"
+    mood = fields.CharEnumField(Mood, max_length=20, null=True)
     started_at = fields.DatetimeField(auto_now_add=True)
     closed_at = fields.DatetimeField(null=True)
 

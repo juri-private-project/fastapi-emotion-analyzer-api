@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import NotRequired, TypedDict
 
 from pydantic import BaseModel, Field
 
@@ -26,6 +27,15 @@ class LogoutIn(BaseModel):
     access_jti: str
 
 
+class SessionCreateData(TypedDict):
+    user_id: str
+    jti: str
+    expires_at: datetime
+    ip_address: NotRequired[str | None]
+    user_agent: NotRequired[str | None]
+    is_active: NotRequired[bool]
+
+
 class SessionOut(BaseModel):
     jti: str
     ip_address: str | None = None
@@ -33,6 +43,17 @@ class SessionOut(BaseModel):
     expires_at: datetime
     is_active: bool
     created_at: datetime
+
+
+class RefreshCreateData(TypedDict):
+    user_id: str
+    family_id: str
+    jti: str
+    token_hash: str
+    expires_at: datetime
+    ip_address: NotRequired[str | None]
+    user_agent: NotRequired[str | None]
+    is_active: NotRequired[bool]
 
 
 class ApiKeyCreateIn(BaseModel):
@@ -45,3 +66,11 @@ class ApiKeyOut(BaseModel):
     key_raw: str  # 1회만 반환
     scopes: list[str]
     expires_at: datetime | None = None
+
+
+class ApiKeyCreateData(TypedDict):
+    user_id: str
+    key_hash: str
+    scopes: list[str]
+    expires_at: NotRequired[datetime | None]
+    is_revoked: NotRequired[bool]

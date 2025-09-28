@@ -12,7 +12,6 @@ class ModelCreateIn(BaseModel):
     artifact_url: str
     description: str | None = None
     tags: dict = {}
-    owner_id: str | None = None
 
 
 class ModelActivateIn(BaseModel):

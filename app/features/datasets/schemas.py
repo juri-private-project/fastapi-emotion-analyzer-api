@@ -13,7 +13,6 @@ class DatasetCreateIn(BaseModel):
     size_bytes: int | None = None
     description: str | None = None
     stats: dict[str, Any] = Field(default_factory=dict)
-    owner_id: str
 
 
 class DatasetOut(BaseModel):

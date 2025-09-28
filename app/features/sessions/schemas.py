@@ -1,7 +1,20 @@
 from datetime import datetime
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, Field
+
+
+class Mood(StrEnum):
+    sad = "sad"
+    angry = "angry"
+    tired = "tired"
+    stressed = "stressed"
+    anxious = "anxious"
+    frustrated = "frustrated"
+    lonely = "lonely"
+    okay = "okay"
+    happy = "happy"
 
 
 class SessionCreateIn(BaseModel):

@@ -16,7 +16,6 @@ router = APIRouter(prefix="/preproc-jobs", tags=["preproc-jobs"])
 # 권한: admin/manager 또는 스코프 보유 시 쓰기 허용
 writer_guard = role_or_scope_guard({UserRole.admin, UserRole.manager}, {"datasets:write"})
 
-# Ruff B008 회피용 Query 싱글턴
 PAGE_Q = Query(default=1, ge=1)
 PAGE_SIZE_Q = Query(default=20, ge=1, le=100)
 
@@ -26,7 +25,7 @@ def to_out(j: PreprocJob) -> JobOut:
         id=str(j.id),
         dataset_id=j.dataset_id,
         status=j.status.value if hasattr(j.status, "value") else str(j.status),
-        params=j.params,  # ← ✅ 스키마에 필드가 있어야 함
+        params=j.params,
         output=j.output,
         created_at=j.created_at,
         updated_at=j.updated_at,
