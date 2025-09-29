@@ -43,7 +43,7 @@ async def login_route(body: LoginIn, request: Request, response: Response):
             value=out["refresh_token"],
             httponly=True,
             secure=True,  # ✅ 배포 환경 필수
-            samesite="lax",  # 크로스 도메인 필요 시 "none"+secure
+            samesite="none",
             path="/auth/refresh",  # 이 경로로만 자동 전송되어 오남용 방지
             max_age=60 * 60 * 24 * 30,  # 30일
         )
@@ -126,7 +126,7 @@ async def logout_route(request: Request, response: Response, _user: CurrentUser)
         path="/auth/refresh",
         secure=True,
         httponly=True,
-        samesite="lax",
+        samesite="none",
     )
 
     # 5) (정책) 액세스 쿠키를 병행 운용 중이라면 함께 삭제
@@ -135,7 +135,7 @@ async def logout_route(request: Request, response: Response, _user: CurrentUser)
         path="/",
         secure=True,
         httponly=True,
-        samesite="lax",
+        samesite="none",
     )
 
     return {"ok": True}

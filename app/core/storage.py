@@ -73,13 +73,10 @@ def create_presign_put_url(
     - headers: 업로드 시 반드시 포함할 헤더(현재 Content-Type)
     - bucket/key/expires_in: 진단/로그용 메타
     """
-    print(
-        f"Creating presigned PUT URL2: key={key}, content_type={content_type}, expires_in={expires_seconds}"
-    )
     client = get_s3_client()
     ct = _normalize_content_type(content_type)
     exp = _normalize_expires(expires_seconds)
-    print(f"Creating presigned PUT URL1: key={key}, content_type={ct}, expires_in={exp}")
+
     url = client.generate_presigned_url(
         ClientMethod="put_object",
         Params={

@@ -2,9 +2,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from tortoise.queryset import QuerySet
+from app.features.messages.schemas import MessageOut
 
+from . import repository as repo
 from .models import MessageRecord
+
+
+# ─────────────────────────────────────────────────────────────
+# 변환 유틸: Model → Schema
+# ─────────────────────────────────────────────────────────────
+def _to_out(s: MessageRecord) -> MessageOut:
+    return MessageOut(
+        id=str(s.id),
+        session_id=s.session_id,
+        user_id=s.user_id,
+        role=s.role,
+        content=s.content,
+        meta=s.meta or {},
+        created_at=s.created_at,
+    )
 
 
 async def create_message(
@@ -19,24 +35,17 @@ async def list_messages_for_session(
     *,
     session_id: str,
     user_id: str,
-    limit: int = 100,
+    limit: int = 50,
     before_message_id: str | None = None,
-) -> list[MessageRecord]:
+) -> list[MessageOut]:
     """
     특정 사용자의 특정 세션 메시지들을 최신순으로 조회.
     - before_message_id 가 있으면 해당 메시지 '이전'만 가져오는 페이지네이션 지원.
     """
-    qs: QuerySet[MessageRecord] = MessageRecord.filter(
+    rows = await repo.list_user_messages_by_session_id(
         session_id=session_id,
-        user_id=user_id,  # 소유권 보호
-    ).order_by("-created_at")
-
-    if before_message_id:
-        anchor = await MessageRecord.get_or_none(
-            id=before_message_id, session_id=session_id, user_id=user_id
-        )
-        if anchor:
-            qs = qs.filter(created_at__lt=anchor.created_at)
-
-    rows = await qs.limit(limit)
-    return list(rows)
+        user_id=user_id,
+        limit=limit,
+        before_message_id=before_message_id,
+    )
+    return [_to_out(r) for r in rows]

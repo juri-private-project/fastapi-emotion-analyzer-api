@@ -74,19 +74,16 @@ async def create_presign_put_url_for_owner(
       "expires_in": 900
     }
     """
-    print(
-        f"create_presign_put_url_for_owner: owner_id={owner_id}, object_name={object_name}, content_type={content_type}, expires_in={expires_in}"
-    )
     safe_name = _safe_object_name(object_name)
     key = f"uploads/{owner_id}/{safe_name}"
-    print(f"Safe object key: {key}")
+
     # core.storage의 공통 헬퍼가 만료/헤더/버킷 포함해서 dict 반환
     out = create_presign_put_url(
         key=key,
         content_type=content_type,
         expires_seconds=expires_in,
     )
-    print(f"Presign output: {out}")
+
     # 안전장치(이미 포함되어 있어도 setdefault로 덮어쓰지 않음)
     out.setdefault("method", "PUT")
     out.setdefault("headers", {"Content-Type": content_type})

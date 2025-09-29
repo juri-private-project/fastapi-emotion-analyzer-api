@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from fastapi import APIRouter, Query
+from fastapi.responses import StreamingResponse
 
 from app.core.auth import CurrentUser
 from app.features.sessions.schemas import (
@@ -11,13 +13,12 @@ from app.features.sessions.schemas import (
     SessionOut,
     StyleLiteral,
     TalkIn,
-    TalkOut,
     ToneLiteral,
 )
 from app.features.sessions.service import (
     create_session_for_user,
     list_sessions_for_user,
-    talk_in_session,
+    talk_in_session_stream,
 )
 
 from .models import ConversationSession
@@ -33,7 +34,6 @@ def to_out(s: ConversationSession) -> SessionOut:
         id=str(s.id),
         user_id=s.user_id,
         title=s.title,
-        mood=s.mood,
         started_at=s.started_at,
         closed_at=s.closed_at,
     )
@@ -64,24 +64,29 @@ async def list_sessions(
 
 
 # ─────────────────────────────────────────────────────────────
-# POST /sessions/{session_id}/talk
-# - 사용자 입력 메시지를 기록하고, 공감 응답을 생성하여 함께 저장
-# - mode/tone/style 쿼리 파라미터로 답변 스타일을 제어
+# POST /api/sessions/{session_id}/talk
+# - 텍스트 고민 전송 → AI 응답 반환(완료 후 한번에)
+# - 비동기 LLM 호출 (이벤트루프 블록 방지)
 # ─────────────────────────────────────────────────────────────
-@router.post("/{session_id}/talk", response_model=TalkOut)
-async def talk(
+@router.post("/{session_id}/talk/stream")
+async def post_talk_stream(
     session_id: str,
     user: CurrentUser,
     body: TalkIn,
-    mode: Annotated[ModeLiteral, Query()] = "comfort",
-    tone: Annotated[ToneLiteral, Query()] = "warm",
-    style: Annotated[StyleLiteral, Query()] = "casual",
+    mode: Annotated[ModeLiteral, Query(description="대화 모드")] = "comfort",
+    tone: Annotated[ToneLiteral, Query(description="말투")] = "warm",
+    style: Annotated[StyleLiteral, Query(description="문체")] = "casual",
 ):
-    return await talk_in_session(
-        user_id=str(user.id),
-        session_id=session_id,
-        body=body,
-        mode=mode,
-        tone=tone,
-        style=style,
-    )
+    async def iterator() -> AsyncGenerator[str, None]:
+        async for chunk in talk_in_session_stream(
+            user_id=str(user.id),
+            session_id=session_id,
+            body=body,
+            mode=mode,
+            tone=tone,
+            style=style,
+        ):
+            yield f"data: {chunk}\n\n"
+        yield "event: done\ndata: [DONE]\n\n"
+
+    return StreamingResponse(iterator(), media_type="text/event-stream")

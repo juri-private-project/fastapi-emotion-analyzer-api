@@ -121,7 +121,7 @@ class Settings(BaseSettings):
     CLOUDINARY_API_SECRET: str = Field(..., alias="CLOUDINARY_API_SECRET")
 
     # ─ AI (Google / Gemini) ─
-    GOOGLE_API_KEY: str = Field(..., alias="GOOGLE_API_KEY")
+    GEMINI_API_KEY: str = Field(..., alias="GEMINI_API_KEY")
     AI_MODEL_NAME: str = Field(..., alias="AI_MODEL_NAME")
     AI_MAX_TOKENS: int = Field(..., alias="AI_MAX_TOKENS")
     AI_TEMPERATURE: float = Field(..., alias="AI_TEMPERATURE")

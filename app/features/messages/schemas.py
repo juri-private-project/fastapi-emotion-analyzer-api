@@ -17,5 +17,5 @@ class MessageOut(BaseModel):
     user_id: str
     role: str
     content: str
-    meta: dict[str, Any] | None = None
+    meta: dict
     created_at: datetime
