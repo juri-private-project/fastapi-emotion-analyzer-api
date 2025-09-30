@@ -1,10 +1,22 @@
-from pydantic import BaseModel, EmailStr, Field
+from __future__ import annotations
+
+from datetime import datetime
+from typing import NotRequired, TypedDict
+
+from pydantic import BaseModel, Field
 
 
-# ----------- 입력 스키마 -----------
 class LoginIn(BaseModel):
-    username: str
-    password: str = Field(min_length=8)
+    identifier: str  # username or email
+    password: str
+
+
+class TokenOut(BaseModel):
+    # access_jti: str
+    access_expires_at: datetime
+    access_token: str  # 원문(1회만 반환)
+    # refresh_token: str  # 원문(1회만 반환)
+    # refresh_expires_at: datetime
 
 
 class RefreshIn(BaseModel):
@@ -12,39 +24,53 @@ class RefreshIn(BaseModel):
 
 
 class LogoutIn(BaseModel):
-    # 옵션: 클라이언트가 jti 명시하거나, 현재 세션 전부 무효화 등 정책에 맞게 확장
-    refresh_token: str | None = None
+    access_jti: str
 
 
-# ----------- 출력 스키마 -----------
-class TokenOut(BaseModel):
-    access_token: str
-    refresh_token: str
-    token_type: str = "Bearer"
-    expires_in: int  # access TTL
+class SessionCreateData(TypedDict):
+    user_id: str
+    jti: str
+    expires_at: datetime
+    ip_address: NotRequired[str | None]
+    user_agent: NotRequired[str | None]
+    is_active: NotRequired[bool]
 
 
-class AccessOnlyOut(BaseModel):
-    access_token: str
-    token_type: str = "Bearer"
-    expires_in: int
+class SessionOut(BaseModel):
+    jti: str
+    ip_address: str | None = None
+    user_agent: str | None = None
+    expires_at: datetime
+    is_active: bool
+    created_at: datetime
 
 
-class MeOut(BaseModel):
+class RefreshCreateData(TypedDict):
+    user_id: str
+    family_id: str
+    jti: str
+    token_hash: str
+    expires_at: datetime
+    ip_address: NotRequired[str | None]
+    user_agent: NotRequired[str | None]
+    is_active: NotRequired[bool]
+
+
+class ApiKeyCreateIn(BaseModel):
+    scopes: list[str] = Field(default_factory=list)
+    expires_at: datetime | None = None
+
+
+class ApiKeyOut(BaseModel):
     id: str
-    email: EmailStr
-    username: str
-    role: str
+    key_raw: str  # 1회만 반환
+    scopes: list[str]
+    expires_at: datetime | None = None
 
 
-class CurrentUser(BaseModel):
-    id: str
-    role: str = "user"
-    email: str
-
-
-# ----------- 공통 에러 페이로드 예시 -----------
-class ErrorOut(BaseModel):
-    error: str
-    message: str
-    code: str
+class ApiKeyCreateData(TypedDict):
+    user_id: str
+    key_hash: str
+    scopes: list[str]
+    expires_at: NotRequired[datetime | None]
+    is_revoked: NotRequired[bool]

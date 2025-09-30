@@ -10,14 +10,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 
 from app.core.config import TORTOISE_ORM, settings
+from app.features.auth.router import router as auth_router
+from app.features.messages.router import router as message_router
+from app.features.sessions.router import router as session_router
+from app.features.users.router import router as user_router
 
-from .features.auth.router import router as auth_router
-from .features.health.router import router as health_router
-from .features.inference_requests.router import router as inference_router
-from .features.models_registry.router import router as model_router
-from .features.monitoring.router import router as monitoring_router
-from .features.preproc_jobs.router import router as proc_router
-from .features.users.router import router as user_router
 from .middleware import setup_middlewares
 
 # ── 여기부터 추가/변경 ─────────────────────────────────────────────
@@ -132,13 +129,10 @@ def create_app() -> FastAPI:
     )
 
     # 라우터 등록
-    app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(user_router)
-    app.include_router(model_router)
-    app.include_router(inference_router)
-    app.include_router(monitoring_router)
-    app.include_router(proc_router)
+    app.include_router(message_router)
+    app.include_router(session_router)
 
     # OpenAPI 보안 스키마 주입 (메서드 재할당은 허용)
     app.openapi = lambda: build_openapi(app)  # type: ignore[method-assign]
