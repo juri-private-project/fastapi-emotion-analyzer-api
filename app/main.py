@@ -146,7 +146,7 @@ app = create_app()
 # 기본 엔드포인트
 @app.get("/")
 def read_root() -> dict[str, str]:
-    return {"message": "Flueman API 서버가 동작 중입니다."}
+    return {"message": "empathy API 서버가 동작 중입니다."}
 
 
 # 로컬 실행 (uvicorn app.main:app --reload)
