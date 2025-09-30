@@ -1,7 +1,8 @@
+# app/features/empathy/prompt.py
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import AsyncGenerator
 import logging
 from typing import cast
 
@@ -27,7 +28,7 @@ TONE_GUIDE = {
     "direct": "말투: 명료하고 단정. 공손함 유지.",
 }
 STYLE_GUIDE = {
-    "casual": "문체: 이모지 남용 금지, 반말와 구어체로 털털한 친구 같은 느낌, 짧은 문장. .",
+    "casual": "문체: 이모지 남용 금지, 반말과 구어체로 친한 친구같은 편안한 톤, 짧은 문장.",
     "formal": "문체: 정중한 문장. 불필요한 수식 줄이기.",
 }
 
@@ -46,6 +47,7 @@ def build_system_prompt(mode: ModeLiteral, tone: ToneLiteral, style: StyleLitera
     )
 
 
+# Gemini 클라이언트 설정
 genai.configure(
     api_key=settings.GEMINI_API_KEY,
     transport="rest",
@@ -64,43 +66,54 @@ def build_model(system: str) -> genai.GenerativeModel:
     )
 
 
-def _extract_text(ev: object) -> Iterable[str]:
-    # 1) ev.text
+def _extract_full_text(ev: object) -> str | None:
+    """
+    이벤트 한 건에서 '현재까지의 전체 텍스트'를 최대한 안정적으로 추출.
+    - 우선순위 1: ev.text (대부분 누적본으로 들어옴)
+    - 우선순위 2: candidates[0].content.parts[*].text 이어붙인 값
+    """
     txt = getattr(ev, "text", None)
-    if isinstance(txt, str) and txt.strip():
-        yield txt
-    # 2) candidates[0].content.parts[*].text
-    candidates = getattr(ev, "candidates", None) or []
-    if not candidates:
-        return
-    content = getattr(candidates[0], "content", None)
-    parts = getattr(content, "parts", None) or []
-    for p in parts:
-        ptxt = getattr(p, "text", None)
-        if isinstance(ptxt, str) and ptxt.strip():
-            yield ptxt
+    if isinstance(txt, str) and txt:
+        return txt
+
+    candidates = getattr(ev, "candidates", None)
+    if isinstance(candidates, list) and candidates:
+        content = getattr(candidates[0], "content", None)
+        parts = getattr(content, "parts", None)
+        if isinstance(parts, list):
+            joined = "".join((getattr(p, "text", "") or "") for p in parts)
+            if joined:
+                return joined
+
+    return None
 
 
 async def stream_llm(
-    system: str, user: str, idle_timeout: float = 15.0
+    system: str,
+    user: str,
+    idle_timeout: float = 15.0,
 ) -> AsyncGenerator[str, None]:
     """
-    동기 스트리밍을 워커 스레드에서 돌리고,
-    메인 이벤트 루프의 asyncio.Queue로 안전하게 브리지한다.
+    Gemini의 스트리밍 결과를 받아 '증분(delta)만' 비동기로 내보낸다.
+    - 동기 스트림을 워커 스레드에서 돌리고 asyncio.Queue로 브리지
+    - 같은 내용이 다른 필드로 중복 도착해도 누적(accum) 기준으로 한 번만 방출
     """
     model = build_model(system)
 
-    # ✅ 고유 센티넬 객체 사용 (None 대신)
+    # 누적 텍스트(지금까지 클라로 보낸 전체)
+    accum = ""
+
+    # 종료 신호 전파용 센티넬
     SENTINEL: object = object()
 
-    # 큐 타입: str | object (센티넬)
+    # 워커 → 이벤트루프 전달 큐
     q: asyncio.Queue[str | object] = asyncio.Queue()
-
     loop = asyncio.get_running_loop()
 
     def _producer() -> None:
+        nonlocal accum
         try:
-            it = model.generate_content(
+            iterator = model.generate_content(
                 user,
                 stream=True,
                 generation_config=genai.types.GenerationConfig(
@@ -108,24 +121,37 @@ async def stream_llm(
                     max_output_tokens=MAX_TOKENS,
                 ),
             )
-            for ev in it:
-                for piece in _extract_text(ev):
-                    if piece and piece.strip():
-                        asyncio.run_coroutine_threadsafe(q.put(piece), loop)
+            for ev in iterator:
+                full = _extract_full_text(ev)
+                if not full:
+                    continue
+
+                # 증분 계산
+                if full.startswith(accum):
+                    delta = full[len(accum) :]
+                else:
+                    # 누적 규칙이 꼬였을 때 방어적으로 전체를 델타로 취급
+                    delta = full
+
+                if delta and delta.strip():
+                    accum = full
+                    # 워커 스레드 → 메인 루프 안전 전달
+                    asyncio.run_coroutine_threadsafe(q.put(delta), loop)
         finally:
-            # 종료 신호
             asyncio.run_coroutine_threadsafe(q.put(SENTINEL), loop)
 
+    # 프로듀서를 워커 스레드로 실행
     loop.run_in_executor(None, _producer)
 
+    # 컨슈머: idle_timeout 동안 이벤트 없으면 종료
     while True:
         try:
             item = await asyncio.wait_for(q.get(), timeout=idle_timeout)
         except TimeoutError:
+            # 일정 시간 무응답이면 스트림 종료
             break
 
         if item is SENTINEL:
             break
 
-        # 여기서 item은 str로 안전
         yield cast(str, item)
