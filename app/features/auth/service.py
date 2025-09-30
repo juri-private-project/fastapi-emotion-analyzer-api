@@ -1,239 +1,341 @@
 # app/features/auth/service.py
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from datetime import datetime, timedelta
+import hashlib
+import secrets
+from typing import Final
 import uuid
 
-from fastapi import HTTPException, Request, status
+from fastapi import Header, HTTPException, Request, status
 import jwt
-from passlib.context import CryptContext
 
 from app.core.config import settings
-from app.core.security import hash_refresh_token
-from app.features.auth.repository import AuthRepository  # Tortoise 기반 레포
-from app.features.auth.schemas import LoginIn, MeOut
-from app.features.auth.tokens import (
-    create_access_token,
-    create_refresh_token,
-    decode_jwt,
-    is_refresh,
-)
-from app.features.users.models import User  # Tortoise 모델
+from app.features.users.models import User as UserModel
+from app.features.users.repository import get_user_by_id
+from app.features.users.service import authenticate
 
-pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
+from . import repository as repo
 
-
-# ─────────────────────────────────────────────────────────
-# 공용 유틸
-def _utcnow() -> datetime:
-    return datetime.now(UTC)
+# ─────────────────────────────────────────────────────────────
+# 상수/설정
+# ─────────────────────────────────────────────────────────────
+REFRESH_COOKIE_NAME: Final[str] = "__Host-refresh"
+ACCESS_COOKIE: Final[str] = "access_token"
+CSRF_HEADER: Final[str] = "X-CSRF-Token"  # 이중제출 토큰 헤더
+REQUIRE_CSRF_FOR_COOKIES: Final[bool] = False  # 쿠키 인증 시 CSRF 강제 여부
 
 
-def _to_uuid_from_sub(sub: str) -> uuid.UUID:
-    # 32자리 HEX면 uuid.UUID(hex=...)로, 아니면 일반 문자열로 파싱
-    if isinstance(sub, str) and len(sub) == 32 and all(c in "0123456789abcdefABCDEF" for c in sub):
-        return uuid.UUID(hex=sub)
-    return uuid.UUID(str(sub))  # 하이픈 포함(36자) 등 일반 형태
+# ─────────────────────────────────────────────────────────────
+# 공통 유틸
+# ─────────────────────────────────────────────────────────────
+def _now() -> datetime:
+    """UTC naive(datetime.utcnow) – DB가 naive UTC로 저장 중인 전제."""
+    return datetime.utcnow()
 
 
-# ─────────────────────────────────────────────────────────
-# 헬퍼: 토큰 추출(헤더 우선, 없으면 쿠키)
-def _extract_bearer_token(request: Request) -> str:
-    auth = request.headers.get("authorization")
-    if auth and auth.startswith("Bearer "):
-        return auth.split(" ", 1)[1]
-    token = request.cookies.get("access_token")
+def _hash_refresh(raw: str) -> str:
+    """리프레시 원문 → 고정 PEPPER로 SHA-256 해시(원문은 DB에 저장하지 않음)."""
+    h = hashlib.sha256()
+    h.update(settings.JWT_REFRESH_HASH_PEPPER.encode("utf-8"))
+    h.update(raw.encode("utf-8"))
+    return h.hexdigest()
+
+
+def _new_access() -> tuple[str, datetime]:
+    """새 세션 JTI와 만료시각(서버 세션용)을 생성."""
+    jti = str(uuid.uuid4())
+    exp = _now() + timedelta(minutes=settings.JWT_ACCESS_EXPIRES_MIN)
+    return jti, exp
+
+
+def new_refresh_components(family_id: str | None = None) -> tuple[str, str, datetime, str]:
+    """
+    리프레시 토큰 원문/해시/만료/family_id 생성.
+    반환: (raw, token_hash, expires_at, family_id)
+    """
+    raw = secrets.token_urlsafe(48)
+    token_hash = _hash_refresh(raw)
+    exp = _now() + timedelta(days=settings.JWT_REFRESH_EXPIRES_DAYS)
+    fam = family_id or str(uuid.uuid4())
+    return raw, token_hash, exp, fam
+
+
+def new_api_key_raw() -> str:
+    return secrets.token_urlsafe(40)
+
+
+def hash_api_key(raw: str) -> str:
+    h = hashlib.sha256()
+    h.update(raw.encode("utf-8"))
+    return h.hexdigest()
+
+
+# ─────────────────────────────────────────────────────────────
+# 현재 사용자 의존성(Swagger 파라미터 숨김: Request에서 직접 읽기)
+# ─────────────────────────────────────────────────────────────
+def _extract_jwt_from_request(request: Request) -> str:
+    """쿠키→CSRF→Bearer 우선순위로 JWT를 추출."""
+    # 1) 쿠키 우선
+    token = request.cookies.get(ACCESS_COOKIE)
     if token:
+        if REQUIRE_CSRF_FOR_COOKIES and not request.headers.get(CSRF_HEADER):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="CSRF 토큰이 필요합니다.",
+            )
         return token
-    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+    # 2) Authorization: Bearer
+    auth = request.headers.get("Authorization")
+    if auth and auth.startswith("Bearer "):
+        return auth.split(" ", 1)[1].strip()
+    # 3) 없음
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="인증 토큰이 없습니다.")
 
 
-# 헬퍼: 액세스 토큰 디코드/기본 검증
-def _decode_access_token(token: str) -> dict[str, Any]:
+async def _validate_and_load_user(jwt_token: str) -> UserModel:
+    """JWT 검증→클레임 확인→세션 유효성→사용자 로드."""
     try:
-        payload: dict[str, Any] = cast(
-            dict[str, Any],
-            jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM]),
+        payload = jwt.decode(jwt_token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="유효하지 않은 토큰입니다.",
+        ) from None
+
+    user_id = payload.get("sub")
+    jti = payload.get("jti")
+    exp = payload.get("exp")
+    if not user_id or not jti:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="토큰 클레임이 유효하지 않습니다.",
         )
-        return payload  # ← Dict[str, Any] 보장
-    except jwt.ExpiredSignatureError:
+    if isinstance(exp, (int | float)) and datetime.utcfromtimestamp(exp) < _now():
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Token expired"
-        ) from None
-    except jwt.InvalidTokenError:
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="토큰이 만료되었습니다.",
+        )
+
+    sess = await repo.get_session_by_jti(jti)
+    if not sess or not sess.is_active:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
-        ) from None
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="세션이 만료되었거나 철회되었습니다.",
+        )
 
-
-# 헬퍼: sub → UUID 파싱 후 활성 유저 조회
-async def _load_active_user_from_sub(sub: str) -> User:
-    try:
-        u = _to_uuid_from_sub(sub)
-    except (ValueError, AttributeError):
+    user = await get_user_by_id(user_id)
+    if not user or not user.is_active:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject"
-        ) from None
-
-    # 1차: PK(UUID)로 조회
-    user = await User.get_or_none(id=u)
-    # 2차: 보조키(hex32)로 조회(필요 시)
-    if not user:
-        user = await User.get_or_none(id_bin_hex=u.hex)
-
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-
-    if not user.is_active:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Inactive user")
-
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="유효하지 않은 사용자입니다.",
+        )
     return user
 
 
-# --------- 의존성: 현재 사용자 ---------
-async def get_current_user(request: Request) -> User:
+# ─────────────────────────────────────────────────────────────
+# 현재 사용자 의존성
+# ─────────────────────────────────────────────────────────────
+async def get_current_user(request: Request) -> UserModel:
+    jwt_token = _extract_jwt_from_request(request)
+    return await _validate_and_load_user(jwt_token)
+
+
+# ─────────────────────────────────────────────────────────────
+# JWT 발급
+# ─────────────────────────────────────────────────────────────
+def mint_access_jwt(
+    user_id: str, *, jti: str | None = None, ttl_min: int = settings.JWT_ACCESS_EXPIRES_MIN
+) -> tuple[str, datetime]:
     """
-    현재 요청의 액세스 토큰을 검증하고 사용자 모델을 반환한다.
-    - Authorization 헤더(Bearer) 우선, 없으면 access_token 쿠키 사용
+    세션 JTI를 포함한 Access JWT 발급.
+    반환: (jwt_token, expires_at_utc)
     """
-    token = _extract_bearer_token(request)
-    payload = _decode_access_token(token)
+    iat_dt = _now()
+    exp_dt = iat_dt + timedelta(minutes=ttl_min)
+    claims = {
+        "sub": user_id,
+        "jti": jti or str(uuid.uuid4()),
+        "iat": int(iat_dt.timestamp()),
+        "exp": int(exp_dt.timestamp()),
+    }
+    token = jwt.encode(claims, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    return token, exp_dt
 
-    sub_val = payload.get("sub")
-    if not isinstance(sub_val, str) or not sub_val:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject"
-        )
 
-    # ✅ 캐스트 없이 바로 전달 (mypy redundant-cast 방지)
-    return await _load_active_user_from_sub(sub_val)
+# ─────────────────────────────────────────────────────────────
+# 인증 플로우
+# ─────────────────────────────────────────────────────────────
+async def login(
+    identifier: str,
+    password: str,
+    *,
+    ip: str | None,
+    ua: str | None,
+    user_id_hint: str | None = None,  # 시그니처 유지용(미사용)
+) -> dict:
+    """
+    1) 사용자 인증 → 2) 서버 세션 생성(jti/만료) → 3) Access JWT 발급
+    4) Refresh 발급(원문 1회 반환) + DB에는 해시 저장
+    """
+    user = await authenticate(identifier, password)
+    if not user:
+        raise ValueError("아이디 또는 비밀번호가 올바르지 않습니다.")
+
+    # 서버 세션
+    access_jti, access_exp = _new_access()
+    await repo.create_session(
+        user_id=str(user.id),
+        jti=access_jti,
+        expires_at=access_exp,
+        ip_address=ip,
+        user_agent=ua,
+    )
+
+    # Access JWT (클라이언트 보관)
+    access_token, _ = mint_access_jwt(
+        user_id=str(user.id), jti=access_jti, ttl_min=settings.JWT_ACCESS_EXPIRES_MIN
+    )
+
+    # Refresh 로테이션 가족 생성
+    raw, token_hash, refresh_exp, family_id = new_refresh_components()
+    await repo.create_refresh_token(
+        user_id=str(user.id),
+        family_id=family_id,
+        jti=str(uuid.uuid4()),
+        token_hash=token_hash,
+        expires_at=refresh_exp,
+        ip_address=ip,
+        user_agent=ua,
+    )
+
+    return {
+        "user_id": str(user.id),
+        "access_jti": access_jti,
+        "access_expires_at": access_exp,
+        "access_token": access_token,
+        "refresh_token": raw,
+        "refresh_expires_at": refresh_exp,
+    }
 
 
-# ─────────────────────────────────────────────────────────
-# 인증 도메인 서비스
-class AuthService:
-    repo_cls = AuthRepository
+async def refresh(refresh_raw: str, *, ip: str | None, ua: str | None) -> dict:
+    """
+    유효한 refresh_raw(원문) → 해시 조회 → 사용 흔적 기록 → 기존 revoke
+    → 새 refresh 발급(같은 family) → 새 access 세션+JWT 발급
+    """
+    token_hash = _hash_refresh(refresh_raw)
+    rec = await repo.get_active_refresh_by_hash(token_hash)
+    if not rec:
+        raise ValueError("리프레시 토큰이 유효하지 않습니다.")
 
-    # ---- 아이디/비밀번호 로그인 ----
-    @classmethod
-    async def login_password(
-        cls,
-        payload: LoginIn,
-        ip: str | None = None,
-        ua: str | None = None,
-    ) -> tuple[str, str, int]:
-        user = await User.filter(email=payload.username).first()
+    await repo.mark_refresh_used(str(rec.id))  # 최종 사용 시각 등
+    await repo.revoke_refresh(str(rec.id))  # 재사용 방지를 위해 기존 즉시 폐기
 
-        if not user or not pwd.verify(payload.password, user.password_hash):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="없는 회원정보입니다.",
-            )
+    # 새 refresh
+    raw, new_hash, new_exp, fam = new_refresh_components(family_id=rec.family_id)
+    await repo.create_refresh_token(
+        user_id=rec.user_id,
+        family_id=fam,
+        jti=str(uuid.uuid4()),
+        token_hash=new_hash,
+        expires_at=new_exp,
+        ip_address=ip,
+        user_agent=ua,
+    )
 
-        # 토큰 생성 (sub = UUID 문자열)
-        u: uuid.UUID = user.id if isinstance(user.id, uuid.UUID) else uuid.UUID(str(user.id))
-        sub = str(u)
+    # 새 access 세션+JWT
+    access_jti, access_exp = _new_access()
+    await repo.create_session(
+        user_id=rec.user_id,
+        jti=access_jti,
+        expires_at=access_exp,
+        ip_address=ip,
+        user_agent=ua,
+    )
+    access_token, _ = mint_access_jwt(
+        user_id=rec.user_id, jti=access_jti, ttl_min=settings.JWT_ACCESS_EXPIRES_MIN
+    )
 
-        access, access_jti, access_ttl = create_access_token(username=sub)
-        refresh, refresh_jti, _ = create_refresh_token(username=sub)
+    return {
+        "user_id": rec.user_id,
+        "access_jti": access_jti,
+        "access_expires_at": access_exp,
+        "access_token": access_token,
+        "refresh_token": raw,  # 새 원문(1회 반환)
+        "refresh_expires_at": new_exp,
+    }
 
-        # 세션 기록(access jti 기준) 및 만료
-        access_exp = _utcnow() + timedelta(minutes=settings.JWT_ACCESS_EXPIRES_MIN)
-        await cls.repo_cls.create_session(
-            user_uuid=sub,
-            jti=access_jti,
-            expires_at=access_exp,
-            ip=ip,
-            ua=ua,
-        )
 
-        # 리프레시 토큰 저장(해시 + family)
-        family_id = uuid.uuid4()
-        r_payload = decode_jwt(refresh)
-        r_exp = r_payload.get("exp")
-        if not isinstance(r_exp, int):
-            raise HTTPException(status_code=400, detail="invalid refresh token exp")
-        refresh_exp = datetime.fromtimestamp(r_exp, tz=UTC)
+async def logout(access_jti: str) -> bool:
+    """현재 액세스 세션을 서버에서 철회(블랙리스트화)."""
+    return await repo.revoke_session_by_jti(access_jti)
 
-        await cls.repo_cls.create_refresh_token_row(
-            user_uuid=sub,
-            jti=refresh_jti,
-            token_hash=hash_refresh_token(refresh),
-            family_id=family_id,
-            expires_at=refresh_exp,
-            ip=ip,
-            ua=ua,
-        )
 
-        return access, refresh, access_ttl
+# ─────────────────────────────────────────────────────────────
+# API Key
+# ─────────────────────────────────────────────────────────────
+async def issue_api_key(
+    *, user_id: str, scopes: list[str], expires_at: datetime | None
+) -> tuple[str, str]:
+    raw = new_api_key_raw()
+    key_hash = hash_api_key(raw)
+    await repo.create_api_key(
+        user_id=user_id,
+        key_hash=key_hash,
+        scopes=scopes,
+        expires_at=expires_at,
+    )
+    return key_hash, raw  # (DB 식별자 대신 해시/원문을 반환하고 싶다면 이 형태로 통일)
 
-    # ---- 리프레시 토큰으로 액세스 재발급 (로테이션 + 재사용 탐지) ----
-    async def refresh(self, *, refresh_token: str) -> tuple[str, str, int]:
-        payload = decode_jwt(refresh_token)
-        if not is_refresh(payload):
-            raise HTTPException(status_code=400, detail="not a refresh token")
 
-        # 서버 보관 해시와 대조
-        token_hash = hash_refresh_token(refresh_token)
-        rt = await self.repo_cls.get_refresh_by_hash(token_hash)
-        if not rt:
-            raise HTTPException(status_code=401, detail="invalid refresh token")
+async def revoke_api_key(api_key_id: str) -> bool:
+    return await repo.revoke_api_key(api_key_id)
 
-        # 활성/유효 확인
-        if not await self.repo_cls.is_refresh_active_and_valid(rt):
-            # 재사용/만료 등 비정상 → 같은 family 전량 차단
-            await self.repo_cls.revoke_family(rt.family_id)
-            raise HTTPException(status_code=401, detail="reused or expired refresh token")
 
-        # 정상 사용 흔적
-        await self.repo_cls.mark_refresh_used(rt.id)
-        # 로테이션: 현 토큰 revoke
-        await self.repo_cls.revoke_refresh_by_id(rt.id)
+async def list_sessions(user_id: str, limit: int = 50):
+    return await repo.list_active_sessions(user_id, limit)
 
-        user_uuid = payload["sub"]
-        access, _, access_ttl = create_access_token(username=user_uuid)
-        new_refresh, new_refresh_jti, _ = create_refresh_token(username=user_uuid)
 
-        # 새 리프레시 저장(같은 family 유지)
-        new_payload = decode_jwt(new_refresh)
-        new_exp_ts = new_payload.get("exp")
-        if not isinstance(new_exp_ts, int):
-            raise HTTPException(status_code=400, detail="invalid refresh token exp")
-        new_exp = datetime.fromtimestamp(new_exp_ts, tz=UTC)
+async def list_api_keys(user_id: str, limit: int = 200):
+    return await repo.list_api_keys(user_id, limit)
 
-        await self.repo_cls.create_refresh_token_row(
-            user_uuid=user_uuid,
-            jti=new_refresh_jti,
-            token_hash=hash_refresh_token(new_refresh),
-            family_id=rt.family_id,
-            expires_at=new_exp,
-            ip=rt.ip_address,
-            ua=rt.user_agent,
-        )
 
-        return access, new_refresh, access_ttl
+# ─────────────────────────────────────────────────────────────
+# API Key 스코프 의존성
+# ─────────────────────────────────────────────────────────────
+async def get_current_apikey_scopes(
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> list[str]:
+    """
+    Authorization: ApiKey <raw> → SHA-256 해시 조회 → 유효(비철회/비만료)면 scopes 반환.
+    실패/없음이면 빈 리스트 반환.
+    """
+    if not authorization or not authorization.startswith("ApiKey "):
+        return []
 
-    # ---- 로그아웃(현재 세션 철회) ----
-    async def logout(self, *, access_token: str) -> None:
-        payload = decode_jwt(access_token)
-        jti = payload.get("jti")
-        if jti:
-            await self.repo_cls.revoke_session_by_jti(jti)
+    raw = authorization.split(" ", 1)[1].strip()
+    if not raw:
+        return []
 
-    # ---- API 키 해시로 사용자 확인(백오피스/게이트웨이) ----
-    async def get_user_by_apikey_hash(self, *, key_hash: str) -> MeOut:
-        user = await self.repo_cls.get_apikey_owner(key_hash)
-        if not user:
-            raise HTTPException(status_code=401, detail="invalid api key")
-        u: uuid.UUID = user.id if isinstance(user.id, uuid.UUID) else uuid.UUID(str(user.id))
-        return MeOut(id=str(u), email=user.email, username=user.username, role=str(user.role.value))
+    key_hash = hash_api_key(raw)
 
-    # ---- me 정보 ----
-    async def me(self, *, user_uuid: str) -> MeOut:
-        repo = self.repo_cls()
-        user = await repo.get_user_by_uuid(user_uuid)
-        if not user:
-            raise HTTPException(status_code=404, detail="user not found")
-        u: uuid.UUID = user.id if isinstance(user.id, uuid.UUID) else uuid.UUID(str(user.id))
-        return MeOut(id=str(u), email=user.email, username=user.username, role=str(user.role.value))
+    rec = await repo.get_valid_api_key_by_hash(key_hash)
+    if rec is None:
+        return []
+
+    # 만료/철회 확인
+    now = _now()
+    if rec.is_revoked:
+        return []
+    if rec.expires_at is not None and rec.expires_at <= now:
+        return []
+
+    # 마지막 사용 시각 갱신(베스트에포트)
+    try:
+        await repo.touch_api_key_last_used_by_hash(str(rec.id), now)
+    except Exception:
+        # 로깅만 하고 계속 진행
+        pass
+
+    return list(rec.scopes or [])

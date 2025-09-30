@@ -15,31 +15,26 @@ dependencies = [
   # ─ 웹/프레임워크 ─
   "fastapi>=0.115",
   "uvicorn[standard]>=0.30",
-
   # ─ DB/ORM/마이그레이션 ─
-  "pymysql>=1.1",                    # MySQL 드라이버
-  "tortoise-orm==0.25.1",            # Tortoise ORM 고정(타입/호환성 안정)
-
+  "pymysql>=1.1", # MySQL 드라이버
+  "tortoise-orm==0.25.1", # Tortoise ORM 고정(타입/호환성 안정)
   # ─ 설정/스키마 ─
   "pydantic>=2.8",
   "pydantic-settings>=2.10.1",
   "email-validator>=2.3.0",
-
   # ─ 인증/암호화 ─
   "pyjwt>=2.10.1",
   "passlib[bcrypt]>=1.7.4",
   "bcrypt==4.0.1",
-  "cryptography>=45.0.7",            # MySQL caching_sha2_password 대응 등
-
+  "cryptography>=45.0.7", # MySQL caching_sha2_password 대응 등
   # ─ 외부 연동 ─
-  "boto3>=1.34",                     # S3 클라이언트
-  "httpx>=0.27",                     # 비동기 HTTP 클라이언트
-
+  "boto3>=1.34", # S3 클라이언트
+  "httpx>=0.27", # 비동기 HTTP 클라이언트
   # ─ MySQL 비동기 풀 ─
   "aiomysql>=0.2",
-
   # ─ 타입 힌트 부가 ─
   "types-passlib>=1.7.7.20250602",
+  "google-generativeai>=0.8.5",
 ]
 
 # ──────────────────────────────────────────────────────────────────────────────

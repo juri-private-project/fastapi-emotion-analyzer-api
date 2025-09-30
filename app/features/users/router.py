@@ -1,87 +1,80 @@
 from __future__ import annotations
 
-from typing import Annotated
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.features.auth.service import get_current_user
-from app.features.users.models import User as UserModel
-from app.features.users.schemas import (
-    UserCreate,
-    UserResponse,
-    UsersListResponse,
-    UserUpdate,
-)
-from app.features.users.service import UsersService
-from app.shared.auth import AdminOrSelfByUsername, AdminUser, ViewerAdminManagerOrSelfByUsername
+from app.core.auth import AdminOrSelfByUserId, require_admin_or_manager
 
-router = APIRouter(prefix="/user", tags=["user"])
+from . import repository as repo
+from .models import User
+from .schemas import UserCreateIn, UserOut, UserUpdateIn
+from .service import register_user, update_profile
 
-# 의존성 타입 별칭(선택)
-CurUser = Annotated[UserModel, Depends(get_current_user)]
+router = APIRouter(prefix="/users", tags=["users"])
 
 
-@router.post("/signup", status_code=201, response_model=UserResponse)
-async def create_user(
-    user: UserCreate,
-) -> UserResponse:
-    """
-    회원가입
-    """
-    return await UsersService.create_user(user)
+def to_out(u: User) -> UserOut:
+    return UserOut(
+        id=str(u.id),
+        id_bin_hex=u.id_bin_hex,
+        username=u.username,
+        email=u.email,
+        phone_number=u.phone_number,
+        role=u.role,
+        is_active=u.is_active,
+        created_at=u.created_at,
+        updated_at=u.updated_at,
+    )
 
 
-@router.get("/", response_model=UsersListResponse)
-async def list_users(
-    _: AdminUser,  # 관리자 가드 + 현재 사용자 객체
+@router.post("", response_model=UserOut)
+async def create_user(body: UserCreateIn):
+    try:
+        u = await register_user(
+            username=body.username,
+            email=body.email,
+            phone_number=body.phone_number,
+            password=body.password,
+            role=body.role,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return to_out(u)
+
+
+@router.get("", response_model=list[UserOut], dependencies=[Depends(require_admin_or_manager)])
+async def get_list_users(
+    q: str | None = Query(None),
+    is_active: bool | None = Query(None),
+    role: str | None = Query(None, pattern="^(admin|manager|user)$"),
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=200),
-) -> UsersListResponse:
-    """
-    admin만 전체 목록 조회 가능
-    """
-    svc = UsersService()
-    items, total = await svc.list_users(page, page_size)
-    return UsersListResponse(items=items, total=total)
+    page_size: int = Query(50, ge=1, le=200),
+):
+    roles = [role] if role else None
+    rows, total = await repo.list_users(
+        q=q, is_active=is_active, roles=roles, page=page, page_size=page_size
+    )
+    return [to_out(r) for r in rows]
 
 
-@router.get("/{username}", response_model=UserResponse)
-async def get_user(
-    username: str,
-    _: ViewerAdminManagerOrSelfByUsername,  # ✅ admin/manager/본인만 통과
-) -> UserResponse:
-    """
-    - admin: 아무나 조회 가능
-    - manager: 아무나 '단일' 조회 가능(목록 X)
-    - user: 자기 자신만 조회 가능
-    """
-    # username → 대상 유저 찾기
-    target = await UserModel.get_or_none(username=username)
-    if not target:
-        raise HTTPException(status_code=404, detail="해당 유저의 검색 결과가 없습니다.")
-
-    # 서비스는 UUID 기반이므로 변환해서 호출
-    svc = UsersService()
-    return await svc.get_user(user_uuid=str(target.id))
+# id_bin_hex 기준
+@router.get("/{user_id}", response_model=UserOut)
+async def get_user(_: AdminOrSelfByUserId, user_id: str):
+    u = await repo.get_user_by_id(user_id)
+    if not u:
+        raise HTTPException(404, "존재하지 않는 사용자입니다.")
+    return to_out(u)
 
 
-@router.patch("/{username}", response_model=UserResponse)
-async def update_user(
-    username: str,
-    payload: UserUpdate,
-    _: AdminOrSelfByUsername,  # ✅ admin 또는 본인만 통과, manager는 차단
-) -> UserResponse:
-    """
-    - admin: 아무나 수정 가능
-    - user: 자기 자신만 수정 가능
-    - manager: 수정 불가
-    """
-    svc = UsersService()
-
-    # username → UUID 해석
-    target = await UserModel.get_or_none(username=username)
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    updated = await svc.update_user(str(target.id), payload)
-    return updated
+@router.patch("/{user_id}", response_model=UserOut)
+async def patch_user(_: AdminOrSelfByUserId, user_id: str, body: UserUpdateIn):
+    u = await update_profile(
+        user_id=user_id,
+        email=body.email,
+        phone_number=body.phone_number,
+        password=body.password,
+        role=body.role,
+        is_active=body.is_active,
+    )
+    if not u:
+        raise HTTPException(404, "존재하지 않는 사용자입니다.")
+    return to_out(u)

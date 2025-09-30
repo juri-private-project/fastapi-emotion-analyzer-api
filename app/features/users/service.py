@@ -1,106 +1,139 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import secrets
+from typing import Final
 import uuid
 
-from passlib.context import CryptContext
+from app.features.users.schemas import UserCreateData, UserUpdateData
 
-from app.features.users.models import User as UserModel
-from app.features.users.repository import UsersRepository
-from app.features.users.schemas import UserCreate, UserResponse, UserUpdate
-from app.shared.errors import not_found
+from . import repository as repo
+from .models import User, UserRole
 
-pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
-
-JSONScalar = str | int | float | bool | None
+# ── 파라미터 정책(환경/보안요구에 맞춰 조정) ─────────────────────────────
+PBKDF_ITER: Final[int] = 240_000  # 반복 횟수(연산비용↑)
+PBKDF_ALGO: Final[str] = "sha256"  # HMAC 기반 PRF
+SALT_LEN: Final[int] = 16  # 솔트 길이(바이트)
 
 
-def _to_user_out(u: UserModel) -> UserResponse:
-    # Tortoise 모델 → Pydantic 응답 스키마
-    return UserResponse(
-        id=str(u.id),
-        username=u.username,
-        created_at=u.created_at,
-        updated_at=u.updated_at,
-        is_active=bool(u.is_active),
-    )
+def _pbkdf2_hash(password: str, *, salt: bytes, iterations: int = PBKDF_ITER) -> str:
+    """
+    내부용: raw password + salt + iterations → 파생키(dk) 생성 후 base64 인코딩 문자열 반환.
+    - password: 사용자 평문 패스워드
+    - salt: `secrets.token_bytes()` 등으로 생성한 랜덤 바이트
+    - iterations: 반복 횟수(높을수록 느려짐 = 공격 비용↑)
+    """
+    dk = hashlib.pbkdf2_hmac(PBKDF_ALGO, password.encode("utf-8"), salt, iterations)
+    # DB에는 이진 대신 문자열 저장을 위해 base64로 인코딩
+    return base64.b64encode(dk).decode("ascii")
 
 
-class UsersService:
-    # DI: 필요 시 테스트에서 FakeRepo로 갈아끼울 수 있음
-    repo_cls: type[UsersRepository] = UsersRepository
+def hash_password(raw: str) -> str:
+    """
+    새로운 패스워드를 해싱해 DB에 저장할 **최종 문자열**을 만든다.
+    반환 포맷: "pbkdf2$<iterations>$<salt_b64>$<hash_b64>"
+    - 솔트는 매번 새로 생성(동일 비번이라도 결과 달라짐)
+    - iterations는 포맷에 포함되어 추후 정책 변경/검증에 사용 가능
+    """
+    salt = secrets.token_bytes(SALT_LEN)  # 예측 불가능한 랜덤 솔트
+    hash_b64 = _pbkdf2_hash(raw, salt=salt, iterations=PBKDF_ITER)
+    salt_b64 = base64.b64encode(salt).decode("ascii")
+    return f"pbkdf2${PBKDF_ITER}${salt_b64}${hash_b64}"
 
-    def __init__(self, repo: UsersRepository | None = None) -> None:
-        # repo를 직접 주입하지 않으면 repo_cls로 생성
-        self.repo = repo or self.repo_cls()
 
-    async def list_users(self, page: int, page_size: int) -> tuple[list[UserResponse], int]:
-        """
-        User 목록과 total 반환. 이 메서드에서는 바로 Pydantic 스키마로 변환해 반환.
-        (원한다면 라우터에서 변환하도록 변경해도 됨)
-        """
-        items, total = await self.repo.list_users(page, page_size)
-        return ([_to_user_out(u) for u in items], total)
+def verify_password(raw: str, stored: str) -> bool:
+    """
+    사용자가 제출한 평문(raw)과 DB의 저장값(stored)을 검증한다.
+    - 저장 포맷을 파싱해 동일 파라미터로 재계산
+    - 결과 비교는 `secrets.compare_digest`로 시간차 공격 방지
+    - 포맷이 다르거나 파싱 실패 시 False
+    """
+    try:
+        scheme, iter_s, salt_b64, hash_b64 = stored.split("$", 3)
+        if scheme != "pbkdf2":
+            return False
+        iterations = int(iter_s)
+        salt = base64.b64decode(salt_b64.encode("ascii"))
+        expected = _pbkdf2_hash(raw, salt=salt, iterations=iterations)
+        return secrets.compare_digest(expected, hash_b64)
+    except Exception:
+        # 포맷 오류, base64 디코딩 실패 등은 곧 인증 실패
+        return False
 
-    async def get_user(self, user_uuid: str) -> UserResponse:
-        user = await self.repo.get(user_uuid)
-        if not user:
-            not_found("user not found22")  # 예외 발생하여 흐름 중단
-        # 정적 분석기 힌트
-        assert user is not None
-        return _to_user_out(user)
 
-    # ─────────────────────────────────────────────────────────
-    # Sign up
-    # ─────────────────────────────────────────────────────────
-    @classmethod
-    async def create_user(cls, user: UserCreate) -> UserResponse:
-        # ── (1) 유니크 제약 사전검사 ─────────────────────────────────────────
-        if await UserModel.exists(email=user.email):
-            raise ValueError("이미 가입된 email 입니다.")
-        if await UserModel.exists(username=user.username):
-            raise ValueError("이미 가입된 유저 아이디입니다.")
+# ── User use-cases ────────────────────────────────────────────────────────────
 
-        # ── (2) ID 동기화 ───────────────────────────────────────────────────
-        u = uuid.uuid4()
-        id_uuid = str(u)
-        id_hex32 = u.hex.lower()
 
-        new_user = await UserModel.create(
-            id=id_uuid,
-            id_bin_hex=id_hex32,
-            email=user.email,
-            username=user.username,
-            phone_number=user.phone_number,
-            password_hash=pwd.hash(user.password),
-            role=user.role,
-            is_active=user.is_active,
-        )
+async def get_user_by_identifier(identifier: str) -> User | None:
+    """
+    identifier가 이메일이면 이메일로, 아니면 username으로 조회.
+    """
+    if "@" in identifier:
+        return await repo.get_user_by_email(identifier)
+    return await repo.get_user_by_username(identifier)
 
-        return _to_user_out(new_user)
 
-    async def update_user(self, user_uuid: str, payload: UserUpdate) -> UserResponse:
-        db_user = await self.repo.get(user_uuid)
-        if not db_user:
-            not_found("user not found")
-        assert db_user is not None
+async def register_user(
+    *,
+    username: str,
+    email: str,
+    phone_number: str,
+    password: str,
+    role: str = "user",
+    is_active: bool = True,
+) -> User:
+    if await repo.get_user_by_username(username):
+        raise ValueError("이미 존재하는 username입니다.")
+    if await repo.get_user_by_email(email):
+        raise ValueError("이미 존재하는 email입니다.")
 
-        # 레포지토리의 TypedDict 제약에 맞춰 None 제거 후 전달
-        fields: UsersRepository.UserUpdateFields = {}
-        if payload.phone_number is not None:
-            fields["phone_number"] = payload.phone_number
-        if payload.role is not None:
-            fields["role"] = payload.role
-        if payload.is_active is not None:
-            fields["is_active"] = payload.is_active
+    role_enum: UserRole = UserRole(role)
+    u = uuid.uuid4()
 
-        # 필요 시 username/password 갱신 로직 추가 가능:
-        # if user.username is not None:
-        #     fields["username"] = user.username
-        # if user.password is not None:
-        #     fields["password_hash"] = pwd.hash(user.password)
+    payload: UserCreateData = {
+        "id": str(u),
+        "id_bin_hex": u.hex,  # 하이픈 없는 32자
+        "username": username,
+        "email": email,
+        "phone_number": phone_number,
+        "password_hash": hash_password(password),
+        "role": role_enum,
+        "is_active": is_active,
+    }
+    user = await repo.create_user(**payload)
+    return user
 
-        if fields:
-            await self.repo.update_partial(db_user, **fields)
 
-        return _to_user_out(db_user)
+async def authenticate(identifier: str, password: str) -> User | None:
+    user = await get_user_by_identifier(identifier)
+    if not user or not user.is_active:
+        return None
+    if not verify_password(password, user.password_hash):
+        return None
+    return user
+
+
+async def update_profile(
+    *,
+    user_id: str,
+    email: str | None = None,
+    phone_number: str | None = None,
+    password: str | None = None,
+    role: str | None = None,
+    is_active: bool | None = None,
+) -> User | None:
+    payload: UserUpdateData = {}  # ✅ total=False TypedDict
+    if email is not None:
+        payload["email"] = email
+    if phone_number is not None:
+        payload["phone_number"] = phone_number
+    if password is not None:
+        payload["password_hash"] = hash_password(password)
+    if role is not None:
+        payload["role"] = UserRole(role)  # Enum 변환
+    if is_active is not None:
+        payload["is_active"] = is_active
+
+    updated = await repo.update_user(user_id, **payload)
+    return updated
