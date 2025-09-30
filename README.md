@@ -1,8 +1,8 @@
-# 🤖 Flueman API – 디지털 휴먼 AI 가상비서 서비스
+# 🤖 empathy API – 디지털 휴먼 AI 가상비서 서비스
 
 ## 📌 프로젝트 소개
 
-Flueman(플루맨, Fluent Human) API는 **디지털 휴먼 AI 가상비서 서비스**를 위한
+empathy(플루맨, Fluent Human) API는 **디지털 휴먼 AI 가상비서 서비스**를 위한
 **AI 모델 배포용 API 서버**입니다.
 
 - **목표**: 사용자 요청을 빠르고 안전하게 처리, AI 예측 결과 효율적 제공
@@ -50,7 +50,7 @@ Flueman(플루맨, Fluent Human) API는 **디지털 휴먼 AI 가상비서 서�
 ### 📂 디렉터리 구조
 
 ```bash
-flueman-api/
+empathy-api/
  ├─ .github/                                  # 🔹 GitHub Actions 워크플로
  │  └─ workflows/
  │      ├─ ci.yml                             # PR용 lint/test/build

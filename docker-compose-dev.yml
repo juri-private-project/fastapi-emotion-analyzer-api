@@ -7,7 +7,7 @@ services:
   db:
     image: mysql:8.4                               # MySQL 8.4 이미지
     restart: always                                # 컨테이너 자동 재시작
-    container_name: flueman-db-dev                 # 컨테이너 이름
+    container_name: empathy-db-dev                 # 컨테이너 이름
     env_file:
       - .env                                       # .env에서 공통 환경변수 로드
     environment:
@@ -33,7 +33,7 @@ services:
   # ─────────────────────────────────────────────────────────────
   minio:
     image: minio/minio:latest
-    container_name: flueman-minio-dev
+    container_name: empathy-minio-dev
     command: server /data --console-address ":9001"  # 콘솔 포트 지정
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}            # 관리자 ID(기본값)
@@ -56,15 +56,15 @@ services:
   # ─────────────────────────────────────────────────────────────
   minio-init:
     image: minio/minio:latest
-    container_name: flueman-minio-init
+    container_name: empathy-minio-init
     depends_on:
       minio:
         condition: service_healthy
     entrypoint: >
       /bin/sh -c "
       mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-minioadmin} ${MINIO_ROOT_PASSWORD:-minioadmin123} &&
-      mc mb -p local/${S3_BUCKET:-flueman-dev} || true &&
-      mc anonymous set download local/${S3_BUCKET:-flueman-dev} || true &&
+      mc mb -p local/${S3_BUCKET:-empathy-dev} || true &&
+      mc anonymous set download local/${S3_BUCKET:-empathy-dev} || true &&
       echo 'MinIO bucket ready'
       "
     restart: "no"                                   # 1회성 작업
@@ -73,7 +73,7 @@ services:
   # FastAPI 앱 (개발 서버)
   # ─────────────────────────────────────────────────────────────
   web:
-    container_name: flueman-web-dev
+    container_name: empathy-web-dev
     build:
       context: .                                    # Docker 빌드 컨텍스트
       dockerfile: ./docker/Dockerfile               # 사용할 Dockerfile 경로
@@ -87,7 +87,7 @@ services:
       S3_REGION: ${S3_REGION:-us-east-1}                     # 리전(임의 값)
       S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER}       # 액세스 키
       S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD} # 시크릿 키
-      S3_BUCKET: ${S3_BUCKET:-flueman-dev}                   # 기본 버킷명
+      S3_BUCKET: ${S3_BUCKET:-empathy-dev}                   # 기본 버킷명
     ports:
       - "8000:8000"                                # FastAPI 포트 노출
     depends_on:                                    # 의존 서비스 준비 조건

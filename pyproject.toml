@@ -1,12 +1,12 @@
 # ──────────────────────────────────────────────────────────────────────────────
-# Flueman API: pyproject.toml (단일 소스 설정)
+# empathy API: pyproject.toml (단일 소스 설정)
 # - uv(의존성 관리), Ruff(포맷/린트), mypy/pytest/coverage 설정 포함
 # - setuptools 패키지 탐색을 app/*로 한정(루트 평면 레이아웃일 때 필수)
 # ──────────────────────────────────────────────────────────────────────────────
 [project]
-name = "flueman-api"                 # 패키지 이름(배포/메타용)
+name = "empathy-api"                 # 패키지 이름(배포/메타용)
 version = "0.1.0"                    # 버전
-description = "Flueman API server (FastAPI + MySQL + S3 + JWT)"
+description = "empathy API server (FastAPI + MySQL + S3 + JWT)"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"     # Python 버전 범위 고정
 
